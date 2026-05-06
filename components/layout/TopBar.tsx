@@ -34,7 +34,7 @@ const NAV_LINKS: { label: string; href: string }[] = [
 export function TopBar() {
   const scrollY = useScrollY()
   const elevated = scrollY > 80
-  const setPaletteOpen = useCommandPalette((s) => s.setOpen)
+  const openPalette = useCommandPalette((s) => s.open)
   const [mobileOpen, setMobileOpen] = useState(false)
 
   return (
@@ -55,7 +55,7 @@ export function TopBar() {
         </Link>
 
         <div className="hidden flex-1 justify-center md:flex">
-          <SearchTrigger onOpen={() => setPaletteOpen(true)} />
+          <SearchTrigger onOpen={openPalette} />
         </div>
 
         <nav className="hidden items-center gap-1 md:flex">
@@ -98,7 +98,7 @@ export function TopBar() {
                   type="button"
                   onClick={() => {
                     setMobileOpen(false)
-                    setPaletteOpen(true)
+                    openPalette()
                   }}
                   className="bg-elevated border-subtle text-tertiary hover:border-strong inline-flex h-10 w-full items-center gap-2 rounded-md border px-3 text-body transition-colors"
                 >

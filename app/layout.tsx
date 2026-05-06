@@ -1,5 +1,6 @@
 import type { Metadata } from "next"
 import { Geist, Geist_Mono } from "next/font/google"
+import { GlobalShortcuts } from "@/components/layout/GlobalShortcuts"
 import { TopBar } from "@/components/layout/TopBar"
 import { ThemeProvider } from "@/components/theme-provider"
 import { TooltipProvider } from "@/components/ui/tooltip"
@@ -60,6 +61,7 @@ export default function RootLayout({
           <TooltipProvider delayDuration={200}>
             <TopBar />
             {children}
+            <GlobalShortcuts />
           </TooltipProvider>
         </ThemeProvider>
       </body>

@@ -1,13 +1,15 @@
 import { create } from "zustand"
 
 interface CommandPaletteStore {
-  open: boolean
-  setOpen: (open: boolean) => void
+  isOpen: boolean
+  open: () => void
+  close: () => void
   toggle: () => void
 }
 
 export const useCommandPalette = create<CommandPaletteStore>((set) => ({
-  open: false,
-  setOpen: (open) => set({ open }),
-  toggle: () => set((s) => ({ open: !s.open })),
+  isOpen: false,
+  open: () => set({ isOpen: true }),
+  close: () => set({ isOpen: false }),
+  toggle: () => set((s) => ({ isOpen: !s.isOpen })),
 }))
