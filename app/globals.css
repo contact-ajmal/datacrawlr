@@ -77,6 +77,7 @@
   --animate-shimmer: shimmer 1.4s linear infinite;
   --animate-fade-up: fadeUp 0.32s ease-out;
   --animate-pulse-glow: pulseGlow 2s ease-in-out infinite;
+  --animate-caret-blink: caretBlink 1s steps(2) infinite;
 
   /* Background images */
   --background-image-hero-gradient: radial-gradient(ellipse at top, #1a2238 0%, #07080a 60%);
@@ -116,6 +117,16 @@
   }
   50% {
     box-shadow: 0 0 40px rgba(94, 234, 212, 0.6);
+  }
+}
+
+@keyframes caretBlink {
+  0%,
+  100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0;
   }
 }
 
