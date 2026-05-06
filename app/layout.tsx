@@ -1,5 +1,7 @@
 import type { Metadata } from "next"
 import { Geist, Geist_Mono } from "next/font/google"
+import { Toaster } from "sonner"
+
 import { GlobalShortcuts } from "@/components/layout/GlobalShortcuts"
 import { TopBar } from "@/components/layout/TopBar"
 import { ThemeProvider } from "@/components/theme-provider"
@@ -62,6 +64,17 @@ export default function RootLayout({
             <TopBar />
             {children}
             <GlobalShortcuts />
+            <Toaster
+              theme="dark"
+              position="bottom-right"
+              toastOptions={{
+                classNames: {
+                  toast:
+                    "!bg-[var(--bg-overlay)] !border !border-[var(--border-subtle)] !text-[var(--text-primary)] !rounded-md",
+                  description: "!text-[var(--text-secondary)]",
+                },
+              }}
+            />
           </TooltipProvider>
         </ThemeProvider>
       </body>
