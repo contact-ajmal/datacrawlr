@@ -1,6 +1,8 @@
 import type { Metadata } from "next"
 import { Geist, Geist_Mono } from "next/font/google"
+import { TopBar } from "@/components/layout/TopBar"
 import { ThemeProvider } from "@/components/theme-provider"
+import { TooltipProvider } from "@/components/ui/tooltip"
 import "./globals.css"
 
 const geistSans = Geist({
@@ -55,7 +57,10 @@ export default function RootLayout({
         className={`${geistSans.variable} ${geistMono.variable} bg-base text-primary font-sans antialiased selection:bg-accent/20 selection:text-primary`}
       >
         <ThemeProvider attribute="class" defaultTheme="dark" enableSystem={false}>
-          {children}
+          <TooltipProvider delayDuration={200}>
+            <TopBar />
+            {children}
+          </TooltipProvider>
         </ThemeProvider>
       </body>
     </html>
