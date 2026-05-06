@@ -1,13 +1,5 @@
 import Link from "next/link"
-import {
-  Brain,
-  ExternalLink,
-  FileText,
-  GitBranch,
-  Newspaper,
-  Trophy,
-  type LucideIcon,
-} from "lucide-react"
+import { ExternalLink } from "lucide-react"
 
 import { StandardCard, WhisperCard } from "@/components/shared/Cards"
 import { Badge } from "@/components/ui/badge"
@@ -15,28 +7,13 @@ import {
   relatedScore,
   syntheticCreatedDate,
 } from "@/lib/dataset-derivations"
-import type { Dataset, SourceProvider } from "@/lib/types"
+import { SOURCE_ICON, SOURCE_LABEL } from "@/lib/source-icons"
+import type { Dataset } from "@/lib/types"
 import { formatNumber, formatRelativeTime } from "@/lib/utils"
 
 interface DatasetRailProps {
   dataset: Dataset
   related: Dataset[]
-}
-
-const SOURCE_ICON: Record<SourceProvider, LucideIcon> = {
-  huggingface: Brain,
-  kaggle: Trophy,
-  github: GitBranch,
-  paper: FileText,
-  blog: Newspaper,
-}
-
-const SOURCE_LABEL: Record<SourceProvider, string> = {
-  huggingface: "HuggingFace",
-  kaggle: "Kaggle",
-  github: "GitHub",
-  paper: "Paper",
-  blog: "Blog",
 }
 
 export function DatasetRail({ dataset, related }: DatasetRailProps) {

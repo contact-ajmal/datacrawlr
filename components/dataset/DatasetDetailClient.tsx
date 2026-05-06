@@ -3,6 +3,7 @@
 import { useState } from "react"
 import { AnimatePresence, motion } from "framer-motion"
 
+import { CitationsTab } from "@/components/dataset/CitationsTab"
 import { DatasetAISummary } from "@/components/dataset/DatasetAISummary"
 import { DatasetMetricsGrid } from "@/components/dataset/DatasetMetricsGrid"
 import { DatasetRail } from "@/components/dataset/DatasetRail"
@@ -10,7 +11,11 @@ import {
   type DatasetTab,
   DatasetTabs,
 } from "@/components/dataset/DatasetTabs"
+import { DiscussionTab } from "@/components/dataset/DiscussionTab"
+import { LineageTab } from "@/components/dataset/LineageTab"
 import { MarkdownBlock } from "@/components/dataset/MarkdownBlock"
+import { SchemaViewer } from "@/components/dataset/SchemaViewer"
+import { SourcesTab } from "@/components/dataset/SourcesTab"
 import {
   deriveInsights,
   paddedAISummary,
@@ -47,15 +52,12 @@ export function DatasetDetailClient({
                   ease: "easeOut",
                 }}
               >
-                {activeTab === "overview" ? (
-                  <OverviewContent
-                    dataset={dataset}
-                    summary={summary}
-                    insights={insights}
-                  />
-                ) : (
-                  <PlaceholderTab tab={activeTab} />
-                )}
+                <TabBody
+                  tab={activeTab}
+                  dataset={dataset}
+                  summary={summary}
+                  insights={insights}
+                />
               </motion.div>
             </AnimatePresence>
           </div>
@@ -69,31 +71,37 @@ export function DatasetDetailClient({
   )
 }
 
-function OverviewContent({
+function TabBody({
+  tab,
   dataset,
   summary,
   insights,
 }: {
+  tab: DatasetTab
   dataset: Dataset
   summary: string
   insights: string[]
 }) {
-  return (
-    <>
-      <DatasetAISummary summary={summary} insights={insights} />
-      <DatasetMetricsGrid dataset={dataset} />
-      <section className="mt-12">
-        <MarkdownBlock content={dataset.longDescription} />
-      </section>
-    </>
-  )
-}
-
-function PlaceholderTab({ tab }: { tab: DatasetTab }) {
-  return (
-    <div className="border-subtle text-tertiary text-caption rounded-xl border border-dashed px-6 py-16 text-center">
-      <span className="font-mono uppercase tracking-wider">{tab}</span> tab
-      coming in a later phase.
-    </div>
-  )
+  switch (tab) {
+    case "overview":
+      return (
+        <>
+          <DatasetAISummary summary={summary} insights={insights} />
+          <DatasetMetricsGrid dataset={dataset} />
+          <section className="mt-12">
+            <MarkdownBlock content={dataset.longDescription} />
+          </section>
+        </>
+      )
+    case "schema":
+      return <SchemaViewer schema={dataset.schema} />
+    case "sources":
+      return <SourcesTab sources={dataset.sources} />
+    case "lineage":
+      return <LineageTab slug={dataset.slug} focusId={dataset.id} />
+    case "citations":
+      return <CitationsTab citations={dataset.citations} />
+    case "discussion":
+      return <DiscussionTab />
+  }
 }
