@@ -13,7 +13,7 @@ import { toast } from "sonner"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { MODALITY_ICONS } from "@/lib/modality-icons"
-import { isSlugSaved, toggleSavedSlug } from "@/lib/storage/saved"
+import { useSaved } from "@/lib/stores/saved"
 import type { Dataset } from "@/lib/types"
 import { formatBytes, formatNumber } from "@/lib/utils"
 
@@ -32,29 +32,25 @@ interface DatasetHeroProps {
 
 export function DatasetHero({ dataset }: DatasetHeroProps) {
   const Icon = MODALITY_ICONS[dataset.modality]
-  const [saved, setSaved] = useState(false)
+  const ids = useSaved((s) => s.ids)
+  const toggle = useSaved((s) => s.toggle)
   const [mounted, setMounted] = useState(false)
 
   useEffect(() => {
     setMounted(true)
-    setSaved(isSlugSaved(dataset.slug))
-  }, [dataset.slug])
+  }, [])
+
+  const saved = mounted && ids.includes(dataset.slug)
 
   const onToggleSave = () => {
-    const nextSaved = toggleSavedSlug(dataset.slug)
-    setSaved(nextSaved)
-    toast(
-      nextSaved ? "Dataset saved" : "Removed from saved",
-      {
-        action: {
-          label: "Undo",
-          onClick: () => {
-            const reverted = toggleSavedSlug(dataset.slug)
-            setSaved(reverted)
-          },
-        },
-      }
-    )
+    toggle(dataset.slug)
+    const nextSaved = useSaved.getState().ids.includes(dataset.slug)
+    toast(nextSaved ? "Dataset saved" : "Removed from saved", {
+      action: {
+        label: "Undo",
+        onClick: () => toggle(dataset.slug),
+      },
+    })
   }
 
   const onShare = async () => {

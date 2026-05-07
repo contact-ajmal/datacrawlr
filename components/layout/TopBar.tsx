@@ -31,6 +31,11 @@ const NAV_LINKS: { label: string; href: string }[] = [
   { label: "About", href: "/about" },
 ]
 
+const PERSONAL_LINKS: { label: string; href: string }[] = [
+  { label: "Saved", href: "/saved" },
+  { label: "Recent", href: "/history" },
+]
+
 export function TopBar() {
   const scrollY = useScrollY()
   const elevated = scrollY > 80
@@ -115,6 +120,22 @@ export function TopBar() {
                 <div className="my-2 h-px w-full bg-[var(--border-subtle)]" />
                 <nav className="flex flex-col">
                   {NAV_LINKS.map((link) => (
+                    <Link
+                      key={link.href}
+                      href={link.href}
+                      onClick={() => setMobileOpen(false)}
+                      className="text-secondary hover:text-primary text-body rounded-md px-2 py-2 transition-colors"
+                    >
+                      {link.label}
+                    </Link>
+                  ))}
+                </nav>
+                <div className="my-2 h-px w-full bg-[var(--border-subtle)]" />
+                <div className="text-tertiary text-micro mb-1 px-2 font-mono uppercase tracking-wider">
+                  Personal
+                </div>
+                <nav className="flex flex-col">
+                  {PERSONAL_LINKS.map((link) => (
                     <Link
                       key={link.href}
                       href={link.href}

@@ -4,9 +4,11 @@ import { useEffect, useState } from "react"
 import { useRouter } from "next/navigation"
 import { Dialog as DialogPrimitive } from "radix-ui"
 import {
+  Bookmark,
   Clock,
   Compass,
   Database,
+  History,
   Layers,
   Moon,
   Search,
@@ -184,6 +186,22 @@ export function CommandPalette() {
                 >
                   <Database className="text-accent size-4" />
                   <span>View all datasets</span>
+                </CommandItem>
+                <CommandItem
+                  value="open-saved"
+                  onSelect={() => navigate("/saved")}
+                  className="data-[selected=true]:bg-elevated text-primary"
+                >
+                  <Bookmark className="text-accent size-4" />
+                  <span>Saved datasets</span>
+                </CommandItem>
+                <CommandItem
+                  value="open-history"
+                  onSelect={() => navigate("/history")}
+                  className="data-[selected=true]:bg-elevated text-primary"
+                >
+                  <History className="text-accent size-4" />
+                  <span>Recently viewed</span>
                 </CommandItem>
               </CommandGroup>
 
