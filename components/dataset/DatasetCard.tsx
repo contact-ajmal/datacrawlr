@@ -1,6 +1,7 @@
 import Link from "next/link"
 import { FileText } from "lucide-react"
 
+import { DatasetCardCompareAction } from "@/components/dataset/DatasetCardCompareAction"
 import { StandardCard } from "@/components/shared/Cards"
 import { Badge } from "@/components/ui/badge"
 import { MODALITY_ICONS } from "@/lib/modality-icons"
@@ -27,10 +28,15 @@ export function DatasetCard({
   return (
     <Link
       href={`/datasets/${dataset.slug}`}
-      className="block h-full"
+      className="group block h-full"
       data-slot="dataset-card"
     >
       <StandardCard className={cn("relative h-full", className)}>
+        <DatasetCardCompareAction
+          slug={dataset.slug}
+          name={dataset.name}
+          className={cn("right-3", isCurator ? "top-12" : "top-3")}
+        />
         {isCurator ? (
           <Badge variant="default" className="absolute right-3 top-3">
             Curator pick

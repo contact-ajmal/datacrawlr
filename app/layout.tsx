@@ -3,6 +3,7 @@ import { Geist, Geist_Mono } from "next/font/google"
 import { MotionConfig } from "framer-motion"
 import { Toaster } from "sonner"
 
+import { ComparisonTray } from "@/components/dataset/ComparisonTray"
 import { GlobalShortcuts } from "@/components/layout/GlobalShortcuts"
 import { TopBar } from "@/components/layout/TopBar"
 import { ThemeProvider } from "@/components/theme-provider"
@@ -63,6 +64,7 @@ export default function RootLayout({
             <TooltipProvider delayDuration={200}>
               <TopBar />
               {children}
+              <ComparisonTray />
               <GlobalShortcuts />
               <Toaster
                 theme="dark"
