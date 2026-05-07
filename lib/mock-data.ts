@@ -1,5 +1,7 @@
 import type {
   Citation,
+  Collection,
+  Curator,
   Dataset,
   GraphEdge,
   GraphNode,
@@ -1587,4 +1589,253 @@ function toGraphNode(d: Dataset): GraphNode {
     modality: d.modality,
     size: d.size.rows,
   }
+}
+
+// ----------------------------------------------------------------------------
+// Curators + Collections
+// ----------------------------------------------------------------------------
+
+export const curators: Curator[] = [
+  {
+    id: "cur-001",
+    name: "Maya Chen",
+    bio: "ML platform engineer, ex-Google Research. Cares more about data than parameters; runs eval suites for fun.",
+  },
+  {
+    id: "cur-002",
+    name: "Diego Romero",
+    bio: "Researcher at TUM working on foundation models for science. Author of two of the OpenWebMath follow-up papers.",
+  },
+  {
+    id: "cur-003",
+    name: "Priya Nair",
+    bio: "Senior data scientist at a healthcare startup. Has trained more medical models than is reasonable, broken at least three.",
+  },
+  {
+    id: "cur-004",
+    name: "Sam Voss",
+    bio: "Time series forecasting at a quant fund. Maintains FlightDelay-Decade and the AudioSet re-cleaning toolchain.",
+  },
+  {
+    id: "cur-005",
+    name: "Pavel Iyer",
+    bio: "Audio ML engineer, former member of the AudioSet team. Believes most audio benchmarks lie about SNR.",
+  },
+]
+
+export const collections: Collection[] = [
+  {
+    id: "col-001",
+    slug: "best-nlp-fine-tuning",
+    title: "Best NLP datasets for fine-tuning",
+    description:
+      "What we actually pick when we need to teach a model a new domain in a few hours.",
+    curator: curators[0],
+    tag: "NLP",
+    datasetSlugs: [
+      "wikitext-103-refined",
+      "openwebmath-plus",
+      "stackoverflow-code-pairs",
+      "codesearchnet-refined",
+      "newsroom-sum-xl",
+      "arxiv-abstracts-2025",
+      "multilegal-eu",
+      "reddit-dialog-7m",
+    ],
+    createdAt: "2026-01-12",
+    updatedAt: "2026-04-22",
+    note: `## Why this list
+
+After running ~40 fine-tuning experiments across two teams, these are the corpora I keep coming back to. The shared property: each one has *enough internal structure* that a model can learn patterns without overfitting to surface artifacts.
+
+## How to read it
+
+Start at the top. **WikiText-103-Refined** and **OpenWebMath-Plus** are the standard "does my training loop even work" sanity checks. The next four are domain-specific: code (StackOverflow + CodeSearchNet), summarization (NewsroomSum), and academic abstracts (arXiv).
+
+The last two are situational. **MultiLegal-EU** is excellent if you need cross-lingual legal coverage and useless otherwise. **RedditDialog-7M** is the one I reach for when I need real conversational structure — but the licensing is genuinely a headache, so check with your legal team first.
+
+## What I'd skip
+
+You'll notice CommonCrawl-Curated isn't here. It's great for pretraining, terrible for fine-tuning — too noisy, too unfocused. Use it when you're teaching a model what English is, not when you're teaching it what *good* English looks like.`,
+  },
+  {
+    id: "col-002",
+    slug: "computer-vision-essentials",
+    title: "Computer vision under 1GB",
+    description:
+      "Vision corpora small enough to fit on a laptop, useful enough to ship something with.",
+    curator: curators[1],
+    tag: "Computer Vision",
+    datasetSlugs: [
+      "fashion-mnist-pro",
+      "facemask-crowd",
+      "satellite-crop-2024",
+      "openimages-filtered",
+      "medical-imagenet-v3",
+    ],
+    createdAt: "2026-02-04",
+    updatedAt: "2026-03-30",
+    note: `## A note on "under 1GB"
+
+Strict under-1GB image datasets are vanishingly rare in 2026 — the field has moved toward foundation-scale corpora that don't fit on a workstation, let alone a laptop. So I'm including a mix: **Fashion-MNIST-Pro** and **FaceMask-Crowd** genuinely fit, while the rest are practical because their official sample subsets do.
+
+## What's worth your time
+
+**Fashion-MNIST-Pro** is the modern teaching dataset — drop-in replacement for the original Fashion-MNIST with realistic resolution and a richer taxonomy. Use it for tutorials, sanity checks, and prototypes.
+
+For real work, **OpenImages-Filtered** with a sampled split is the most honest starting point: it's broad, the NSFW filtering is already done, and the CC-BY license is friendly. **SatelliteCrop-2024** and **MedicalImageNet-v3** are domain-specific and worth the disk if you're in those fields.
+
+## What to expect
+
+Performance numbers from these will undershoot what's possible on full-scale corpora. That's fine — these are for shipping something *now*, not for chasing benchmarks.`,
+  },
+  {
+    id: "col-003",
+    slug: "privacy-safe-medical",
+    title: "Privacy-safe medical datasets",
+    description:
+      "Medical-domain corpora where the PHI risk is either zero or genuinely engineered out.",
+    curator: curators[2],
+    tag: "Medical",
+    datasetSlugs: [
+      "medical-notes-synthetic",
+      "medical-imagenet-v3",
+      "credit-risk-synth",
+      "facemask-crowd",
+    ],
+    createdAt: "2026-01-28",
+    updatedAt: "2026-04-11",
+    note: `## Why "privacy-safe" needs scare quotes
+
+Most "de-identified" medical datasets I've audited still leak. Names get redacted but locations don't. Demographics are coarse enough to re-identify rural patients. So when I say "privacy-safe," I mean *engineered to be private from the start* — synthetic, or aggressively de-identified with documented methodology.
+
+## The picks
+
+**MedicalNotes-Synthetic** is the only medical NLP dataset I trust to use without legal review. Zero real patient data. Apache 2.0. Use it for prototyping schemas, fine-tuning instruction templates, anything where the synthetic-to-real gap is acceptable.
+
+**MedicalImageNet-v3** is a hard *yes* for research and a hard *no* for production — CC-BY-NC blocks commercial use, but the de-identification is genuinely improved over earlier releases. Pair with internal real data.
+
+I included **CreditRisk-Synth** as an example of "the synthetic-data approach generalizes." Not medical, but the same playbook: aggregate-statistic-matching with a tunable noise knob.
+
+## The ones I avoid
+
+I don't list MIMIC-IV here even though it's the most common pick. Not because it's bad — it's excellent — but because the access process is a real commitment and most teams underestimate the BAA work involved.`,
+  },
+  {
+    id: "col-004",
+    slug: "time-series-forecasting",
+    title: "Time series for forecasting",
+    description:
+      "Real-world signals with enough history to actually train a model on.",
+    curator: curators[3],
+    tag: "Time Series",
+    datasetSlugs: [
+      "flight-delay-decade",
+      "indoor-energy-tabular",
+      "nyc-taxi-2023",
+      "satellite-crop-2024",
+    ],
+    createdAt: "2026-02-15",
+    updatedAt: "2026-04-29",
+    note: `## What makes a good time-series dataset
+
+Three things, in order of importance: **(1)** enough history to capture seasonality (multi-year), **(2)** clean timestamps with a documented timezone, **(3)** an exogenous covariate or two so you're not just doing autoregression.
+
+The four picks below all clear that bar.
+
+## How to use them together
+
+Start with **FlightDelay-Decade**. It has eleven years of US domestic flights joined to NOAA weather and FAA aircraft metadata — that's *three* exogenous variables plus seasonality at week, year, and decade scales. It's the most pedagogically useful forecasting dataset I've encountered.
+
+**NYCTaxi-2023** is the right next step when you want to see your model on tighter time scales. **IndoorEnergy-Tabular** is appliance-level resolution which is rare; useful for ablation studies on disaggregation.
+
+**SatelliteCrop-2024** is the curveball: it's image data with an embedded NDVI time-series per tile. If your model can ingest both, the cross-modality training is genuinely interesting.
+
+## A warning
+
+Half the published forecasting benchmarks are leaky. The above are clean to my knowledge — if you find leakage, please open an issue.`,
+  },
+  {
+    id: "col-005",
+    slug: "multilingual-benchmarks",
+    title: "Multilingual benchmarks",
+    description:
+      "Cross-lingual corpora that aren't just English with a translation layer bolted on.",
+    curator: curators[0],
+    tag: "Multilingual",
+    datasetSlugs: [
+      "multilegal-eu",
+      "commoncrawl-curated-2024",
+      "arxiv-abstracts-2025",
+      "wikitext-103-refined",
+    ],
+    createdAt: "2026-03-02",
+    updatedAt: "2026-04-18",
+    note: `## The "but does it work in Hindi?" test
+
+Most multilingual benchmarks are English with translations. That's not the same thing as being trained on, evaluated on, or even *competent* at low-resource languages. The corpora here are the few I trust to give an honest read.
+
+## Picks
+
+**MultiLegal-EU** is the strongest in the set: 23 EU languages, sentence-aligned, drawn from real legal text rather than synthetic translations. Alignment quality varies — EN/DE/FR/ES are excellent, MT (Maltese) is rough — and that's actually useful information.
+
+**CommonCrawl-Curated-2024** is included because *if you filter to per-language minimum-quality thresholds*, you get a usable cross-lingual pretraining base. The custom license is the catch.
+
+The last two are aspirational — **ArxivAbstracts-2025** is mostly English but reflects the modern multilingual research literature, and **WikiText-103-Refined** is included because the multilingual community uses it as a perplexity baseline. Don't claim multilingual capability based on these; do use them as anchors.
+
+## What I want next
+
+A real African-languages corpus. The ones in the wild are too small or too dialect-narrow. Open invitation to anyone curating one.`,
+  },
+  {
+    id: "col-006",
+    slug: "audio-that-doesnt-suck",
+    title: "Audio datasets that don't suck",
+    description:
+      "Audio corpora where the labels are correct, the SNR is documented, and the licensing is clear.",
+    curator: curators[4],
+    tag: "Audio",
+    datasetSlugs: [
+      "audioset-filtered",
+      "librispeech-clean-2024",
+      "envsounds-city",
+      "music-genre-fma-plus",
+    ],
+    createdAt: "2026-01-19",
+    updatedAt: "2026-04-25",
+    note: `## A confession
+
+I co-maintain two of the corpora on this list, so take the recommendation with that caveat. The reason both are here is that audio benchmarks are full of noisy labels and undocumented SNR, and I built these specifically because I was tired of squinting at the documentation.
+
+## The four
+
+**AudioSet-Filtered** is the general-purpose pick. The strong-labels subset is small but trustworthy; use it for evaluation. The full corpus is a great pretraining base if you accept the YouTube link rot.
+
+**LibriSpeech-Clean-2024** is the standard English ASR benchmark. The 2024 re-cleaning fixed the alignment issues that plagued the original release; the per-utterance SNR estimates are the headline feature.
+
+**EnvSounds-City** is the urban-soundscape corpus — twelve cities across four continents, and the recordings are consistent quality (rare for crowd-sourced). Use for any urban acoustic monitoring task.
+
+**MusicGenre-FMA-Plus** is for music — 30 genres, full-track audio, clean tag taxonomy. Just remember per-track licenses vary.
+
+## What I won't include
+
+Anything where the SNR isn't documented. If a corpus's docs don't tell you what you're listening to, you can't evaluate honestly.`,
+  },
+]
+
+export function getCollections(): Collection[] {
+  return collections.slice()
+}
+
+export function getCollectionBySlug(slug: string): Collection | null {
+  return collections.find((c) => c.slug === slug) ?? null
+}
+
+export function getCollectionsByCurator(
+  curatorId: string,
+  excludeSlug?: string
+): Collection[] {
+  return collections.filter(
+    (c) => c.curator.id === curatorId && c.slug !== excludeSlug
+  )
 }

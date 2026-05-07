@@ -92,3 +92,23 @@ export type SearchResult = Dataset & {
   matchExplanation: string
   matchScore: number
 }
+
+export interface Curator {
+  id: string
+  name: string
+  avatar?: string
+  bio: string
+}
+
+export interface Collection {
+  id: string
+  slug: string
+  title: string
+  description: string
+  curator: Curator
+  tag: string
+  datasetSlugs: string[]
+  createdAt: string
+  updatedAt: string
+  note: string
+}
