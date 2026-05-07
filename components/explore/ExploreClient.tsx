@@ -207,7 +207,7 @@ export function ExploreClient() {
         </Button>
       </aside>
 
-      <main className="bg-hero-gradient relative flex-1">
+      <main id="main" className="bg-hero-gradient relative flex-1">
         <SearchOverlay
           nodes={filteredNodes}
           onMatchChange={setHighlightedSlugs}

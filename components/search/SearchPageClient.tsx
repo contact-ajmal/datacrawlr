@@ -80,7 +80,7 @@ export function SearchPageClient({ query }: SearchPageClientProps) {
         onOpenFilters={() => setFiltersOpen(true)}
       />
 
-      <div className="mx-auto max-w-7xl px-4 py-8 md:px-6">
+      <main id="main" className="mx-auto max-w-7xl px-4 py-8 md:px-6">
         <div className="grid grid-cols-1 gap-8 md:grid-cols-12">
           <aside className="hidden md:col-span-3 md:block">
             <div className="sticky top-[164px]">
@@ -126,7 +126,7 @@ export function SearchPageClient({ query }: SearchPageClientProps) {
             )}
           </section>
         </div>
-      </div>
+      </main>
 
       <Sheet open={filtersOpen} onOpenChange={setFiltersOpen}>
         <SheetContent

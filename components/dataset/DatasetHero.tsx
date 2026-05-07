@@ -43,7 +43,18 @@ export function DatasetHero({ dataset }: DatasetHeroProps) {
   const onToggleSave = () => {
     const nextSaved = toggleSavedSlug(dataset.slug)
     setSaved(nextSaved)
-    toast(nextSaved ? "Saved to your collection" : "Removed from your collection")
+    toast(
+      nextSaved ? "Dataset saved" : "Removed from saved",
+      {
+        action: {
+          label: "Undo",
+          onClick: () => {
+            const reverted = toggleSavedSlug(dataset.slug)
+            setSaved(reverted)
+          },
+        },
+      }
+    )
   }
 
   const onShare = async () => {

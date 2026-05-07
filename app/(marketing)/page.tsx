@@ -1,3 +1,5 @@
+import type { Metadata } from "next"
+
 import { DiscoverySection } from "@/components/marketing/DiscoverySection"
 import { FeaturedCategories } from "@/components/marketing/FeaturedCategories"
 import { Hero } from "@/components/marketing/Hero"
@@ -11,6 +13,20 @@ import {
   getTrendingDatasets,
 } from "@/lib/mock-data"
 
+export const metadata: Metadata = {
+  title: { absolute: "Datacrawlr — The dataset intelligence layer" },
+  description:
+    "Semantic search across HuggingFace, Kaggle, GitHub, and research papers — with AI summaries that tell you what to actually use.",
+  alternates: { canonical: "/" },
+  openGraph: {
+    title: "Datacrawlr — The dataset intelligence layer",
+    description:
+      "Semantic search across HuggingFace, Kaggle, GitHub, and research papers — with AI summaries that tell you what to actually use.",
+    type: "website",
+    url: "/",
+  },
+}
+
 export default function Home() {
   const trending = getTrendingDatasets(8)
   const recentlyUpdated = getRecentlyUpdated(3)
@@ -23,7 +39,7 @@ export default function Home() {
     .slice(0, 3)
 
   return (
-    <main>
+    <main id="main">
       <Hero />
       <SectionFade>
         <StatsStrip />

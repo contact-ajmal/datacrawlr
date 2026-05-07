@@ -10,7 +10,7 @@ import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 
 export const metadata: Metadata = {
-  title: "Style Guide — Datacrawlr",
+  title: "Style guide",
   robots: { index: false, follow: false },
 }
 
@@ -86,7 +86,7 @@ export default function StyleguidePage() {
           </nav>
         </aside>
 
-        <main className="mx-auto w-full max-w-4xl px-8 py-16">
+        <main id="main" className="mx-auto w-full max-w-4xl px-8 py-16">
           <div className="mb-16">
             <Wordmark size="md" />
             <h1 className="text-h1 mt-8 font-semibold">Datacrawlr style guide</h1>

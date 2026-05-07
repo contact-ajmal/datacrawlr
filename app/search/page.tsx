@@ -4,9 +4,14 @@ import { SearchPageClient } from "@/components/search/SearchPageClient"
 import { PageTransition } from "@/components/motion/PageTransition"
 
 export const metadata: Metadata = {
-  title: "Search — Datacrawlr",
+  title: "Search",
   description:
     "Semantic search across HuggingFace, Kaggle, GitHub, and research papers.",
+  openGraph: {
+    title: "Search · Datacrawlr",
+    description:
+      "Semantic search across HuggingFace, Kaggle, GitHub, and research papers.",
+  },
 }
 
 interface SearchPageProps {

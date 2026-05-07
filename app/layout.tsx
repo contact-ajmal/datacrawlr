@@ -19,34 +19,32 @@ const geistMono = Geist_Mono({
   subsets: ["latin"],
 })
 
+const SITE_URL =
+  process.env.NEXT_PUBLIC_SITE_URL ?? "http://localhost:3000"
+
+const SITE_DESCRIPTION =
+  "Semantic search across HuggingFace, Kaggle, GitHub, and research papers — with AI summaries that tell you what to actually use."
+
 export const metadata: Metadata = {
-  title: "Datacrawlr — The dataset intelligence layer",
-  description:
-    "Semantic search across HuggingFace, Kaggle, GitHub, and research papers — with AI summaries that tell you what to actually use.",
+  metadataBase: new URL(SITE_URL),
+  title: {
+    default: "Datacrawlr — The dataset intelligence layer",
+    template: "%s · Datacrawlr",
+  },
+  description: SITE_DESCRIPTION,
   icons: {
     icon: "/favicon.svg",
   },
   openGraph: {
     title: "Datacrawlr — The dataset intelligence layer",
-    description:
-      "Semantic search across HuggingFace, Kaggle, GitHub, and research papers — with AI summaries that tell you what to actually use.",
+    description: SITE_DESCRIPTION,
     type: "website",
     siteName: "Datacrawlr",
-    images: [
-      {
-        url: "/og/default.png",
-        width: 1200,
-        height: 630,
-        alt: "Datacrawlr — The dataset intelligence layer",
-      },
-    ],
   },
   twitter: {
     card: "summary_large_image",
     title: "Datacrawlr — The dataset intelligence layer",
-    description:
-      "Semantic search across HuggingFace, Kaggle, GitHub, and research papers — with AI summaries that tell you what to actually use.",
-    images: ["/og/default.png"],
+    description: SITE_DESCRIPTION,
   },
 }
 

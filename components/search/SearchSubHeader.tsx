@@ -66,6 +66,7 @@ export function SearchSubHeader({
               onChange={(e) => setDraft(e.target.value)}
               placeholder="Search datasets…"
               aria-label="Search datasets"
+              data-primary-search="true"
               className="text-primary text-body placeholder:text-tertiary flex-1 bg-transparent outline-none"
             />
             {draft ? (

@@ -25,23 +25,19 @@ export async function generateMetadata({
   const { slug } = await params
   const dataset = getDatasetBySlug(slug)
   if (!dataset) {
-    return {
-      title: "Dataset not found — Datacrawlr",
-    }
+    return { title: "Dataset not found" }
   }
   return {
-    title: `${dataset.name} — Datacrawlr`,
+    title: dataset.name,
     description: dataset.description,
     openGraph: {
-      title: `${dataset.name} — Datacrawlr`,
+      title: `${dataset.name} · Datacrawlr`,
       description: dataset.description,
-      images: ["/og/default.png"],
     },
     twitter: {
       card: "summary_large_image",
-      title: `${dataset.name} — Datacrawlr`,
+      title: `${dataset.name} · Datacrawlr`,
       description: dataset.description,
-      images: ["/og/default.png"],
     },
   }
 }

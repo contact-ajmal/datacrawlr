@@ -48,7 +48,14 @@ export function Hero() {
           Dataset intelligence layer
         </motion.p>
 
-        <h1 className="text-h1 md:text-display mt-6 font-semibold tracking-tight">
+        <h1
+          className="mt-6 font-semibold tracking-tight"
+          style={{
+            fontSize: "clamp(2.5rem, 5vw, 4.5rem)",
+            lineHeight: 1.1,
+            letterSpacing: "-0.02em",
+          }}
+        >
           <div>
             {LINE_1.map((word, i) => (
               <motion.span
@@ -115,6 +122,7 @@ export function Hero() {
               onChange={(e) => setQuery(e.target.value)}
               placeholder="Find datasets for anything…"
               aria-label="Search datasets"
+              data-primary-search="true"
               className="text-primary text-lead placeholder:text-tertiary flex-1 border-0 bg-transparent outline-none focus:ring-0"
             />
             <Button type="submit" size="lg" className="h-12 px-6">

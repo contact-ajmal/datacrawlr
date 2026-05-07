@@ -1,5 +1,7 @@
 "use client"
 
+import { toast } from "sonner"
+
 import { WhisperCard } from "@/components/shared/Cards"
 import { Button } from "@/components/ui/button"
 import { Checkbox } from "@/components/ui/checkbox"
@@ -88,7 +90,10 @@ export function SearchFiltersPanel({
         <Button
           variant="ghost"
           size="sm"
-          onClick={filters.clearAll}
+          onClick={() => {
+            filters.clearAll()
+            toast("Filters cleared")
+          }}
           disabled={activeCount === 0}
         >
           Clear all

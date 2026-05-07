@@ -38,7 +38,7 @@ export function DatasetDetailClient({
   return (
     <div className="mx-auto max-w-7xl px-4 pb-24 pt-8 md:px-6">
       <div className="grid grid-cols-1 gap-8 lg:grid-cols-12">
-        <main className="lg:col-span-8">
+        <main id="main" className="lg:col-span-8">
           <DatasetTabs active={activeTab} onChange={setActiveTab} />
           <div className="pt-8">
             <AnimatePresence mode="wait">
