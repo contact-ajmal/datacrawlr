@@ -2,7 +2,7 @@
 
 import { type FormEvent, useEffect, useState } from "react"
 import { useRouter } from "next/navigation"
-import { Filter, Search, X } from "lucide-react"
+import { Filter, Search, Sparkles, X } from "lucide-react"
 
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
@@ -26,6 +26,8 @@ interface SearchSubHeaderProps {
   sort: SortMode
   onSortChange: (next: SortMode) => void
   onOpenFilters?: () => void
+  onToggleRefine?: () => void
+  refineOpen?: boolean
 }
 
 export function SearchSubHeader({
@@ -34,6 +36,8 @@ export function SearchSubHeader({
   sort,
   onSortChange,
   onOpenFilters,
+  onToggleRefine,
+  refineOpen,
 }: SearchSubHeaderProps) {
   const router = useRouter()
   const [draft, setDraft] = useState(query)
@@ -117,6 +121,18 @@ export function SearchSubHeader({
               </Button>
             ) : null}
             <SearchSortMenu value={sort} onChange={onSortChange} />
+            {onToggleRefine ? (
+              <Button
+                variant={refineOpen ? "default" : "secondary"}
+                size="sm"
+                onClick={onToggleRefine}
+                aria-label="Refine results with AI"
+                aria-pressed={refineOpen}
+              >
+                <Sparkles className="size-3.5" aria-hidden="true" />
+                Refine with AI
+              </Button>
+            ) : null}
           </div>
         </div>
 

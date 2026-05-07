@@ -4,6 +4,7 @@ import { useMemo, useState } from "react"
 import { useRouter } from "next/navigation"
 import { Compass, SearchX } from "lucide-react"
 
+import { RefinePanel } from "@/components/ai/RefinePanel"
 import { StaggerChildren } from "@/components/motion/StaggerChildren"
 import { SearchAISynthesis } from "@/components/search/SearchAISynthesis"
 import { SearchFiltersPanel } from "@/components/search/SearchFiltersPanel"
@@ -39,6 +40,7 @@ export function SearchPageClient({ query }: SearchPageClientProps) {
   const clearAll = useSearchFilters((s) => s.clearAll)
   const [sort, setSort] = useState<SortMode>("relevance")
   const [filtersOpen, setFiltersOpen] = useState(false)
+  const [refineOpen, setRefineOpen] = useState(false)
   const [highlightedId, setHighlightedId] = useState<string | null>(null)
 
   const filterPayload = toSearchFilters(filters)
@@ -78,6 +80,8 @@ export function SearchPageClient({ query }: SearchPageClientProps) {
         sort={sort}
         onSortChange={setSort}
         onOpenFilters={() => setFiltersOpen(true)}
+        onToggleRefine={() => setRefineOpen((v) => !v)}
+        refineOpen={refineOpen}
       />
 
       <main id="main" className="mx-auto max-w-7xl px-4 py-8 md:px-6">
@@ -142,6 +146,8 @@ export function SearchPageClient({ query }: SearchPageClientProps) {
           <SearchFiltersPanel inSheet />
         </SheetContent>
       </Sheet>
+
+      <RefinePanel open={refineOpen} onClose={() => setRefineOpen(false)} />
     </>
   )
 }
