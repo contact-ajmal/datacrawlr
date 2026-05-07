@@ -27,17 +27,27 @@ export async function generateMetadata({
   if (!dataset) {
     return { title: "Dataset not found" }
   }
+  const ogImage = `/api/og?slug=${encodeURIComponent(slug)}`
   return {
     title: dataset.name,
     description: dataset.description,
     openGraph: {
       title: `${dataset.name} · Datacrawlr`,
       description: dataset.description,
+      images: [
+        {
+          url: ogImage,
+          width: 1200,
+          height: 630,
+          alt: `${dataset.name} on Datacrawlr`,
+        },
+      ],
     },
     twitter: {
       card: "summary_large_image",
       title: `${dataset.name} · Datacrawlr`,
       description: dataset.description,
+      images: [ogImage],
     },
   }
 }
