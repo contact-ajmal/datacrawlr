@@ -1,4 +1,5 @@
 import { Footer } from "@/components/layout/Footer"
+import { PageTransition } from "@/components/motion/PageTransition"
 
 export default function MarketingLayout({
   children,
@@ -7,7 +8,7 @@ export default function MarketingLayout({
 }) {
   return (
     <>
-      {children}
+      <PageTransition>{children}</PageTransition>
       <Footer />
     </>
   )

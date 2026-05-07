@@ -1,5 +1,6 @@
 import type { Metadata } from "next"
 import { Geist, Geist_Mono } from "next/font/google"
+import { MotionConfig } from "framer-motion"
 import { Toaster } from "sonner"
 
 import { GlobalShortcuts } from "@/components/layout/GlobalShortcuts"
@@ -60,22 +61,24 @@ export default function RootLayout({
         className={`${geistSans.variable} ${geistMono.variable} bg-base text-primary font-sans antialiased selection:bg-accent/20 selection:text-primary`}
       >
         <ThemeProvider attribute="class" defaultTheme="dark" enableSystem={false}>
-          <TooltipProvider delayDuration={200}>
-            <TopBar />
-            {children}
-            <GlobalShortcuts />
-            <Toaster
-              theme="dark"
-              position="bottom-right"
-              toastOptions={{
-                classNames: {
-                  toast:
-                    "!bg-[var(--bg-overlay)] !border !border-[var(--border-subtle)] !text-[var(--text-primary)] !rounded-md",
-                  description: "!text-[var(--text-secondary)]",
-                },
-              }}
-            />
-          </TooltipProvider>
+          <MotionConfig reducedMotion="user">
+            <TooltipProvider delayDuration={200}>
+              <TopBar />
+              {children}
+              <GlobalShortcuts />
+              <Toaster
+                theme="dark"
+                position="bottom-right"
+                toastOptions={{
+                  classNames: {
+                    toast:
+                      "!bg-[var(--bg-overlay)] !border !border-[var(--border-subtle)] !text-[var(--text-primary)] !rounded-md",
+                    description: "!text-[var(--text-secondary)]",
+                  },
+                }}
+              />
+            </TooltipProvider>
+          </MotionConfig>
         </ThemeProvider>
       </body>
     </html>

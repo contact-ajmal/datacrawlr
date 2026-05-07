@@ -2,9 +2,9 @@
 
 import { useMemo, useState } from "react"
 import { useRouter } from "next/navigation"
-import { motion } from "framer-motion"
 import { Compass, SearchX } from "lucide-react"
 
+import { StaggerChildren } from "@/components/motion/StaggerChildren"
 import { SearchAISynthesis } from "@/components/search/SearchAISynthesis"
 import { SearchFiltersPanel } from "@/components/search/SearchFiltersPanel"
 import { SearchResultCard } from "@/components/search/SearchResultCard"
@@ -21,7 +21,6 @@ import {
   SheetHeader,
   SheetTitle,
 } from "@/components/ui/sheet"
-import { staggerContainer } from "@/lib/motion-variants"
 import { searchDatasets } from "@/lib/mock-data"
 import {
   toSearchFilters,
@@ -113,23 +112,17 @@ export function SearchPageClient({ query }: SearchPageClientProps) {
                 }
               />
             ) : (
-              <motion.ol
-                initial="hidden"
-                animate="visible"
-                variants={staggerContainer}
-                className="space-y-4"
-              >
+              <StaggerChildren as="ol" className="space-y-4" inView={false}>
                 {results.map((r, i) => (
-                  <li key={r.id}>
-                    <SearchResultCard
-                      result={r}
-                      index={i}
-                      query={query}
-                      highlighted={highlightedId === r.id}
-                    />
-                  </li>
+                  <SearchResultCard
+                    key={r.id}
+                    result={r}
+                    index={i}
+                    query={query}
+                    highlighted={highlightedId === r.id}
+                  />
                 ))}
-              </motion.ol>
+              </StaggerChildren>
             )}
           </section>
         </div>

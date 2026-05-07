@@ -1,6 +1,7 @@
 import type { Metadata } from "next"
 
 import { SearchPageClient } from "@/components/search/SearchPageClient"
+import { PageTransition } from "@/components/motion/PageTransition"
 
 export const metadata: Metadata = {
   title: "Search — Datacrawlr",
@@ -14,5 +15,9 @@ interface SearchPageProps {
 
 export default async function SearchPage({ searchParams }: SearchPageProps) {
   const { q = "" } = await searchParams
-  return <SearchPageClient query={q} />
+  return (
+    <PageTransition>
+      <SearchPageClient query={q} />
+    </PageTransition>
+  )
 }

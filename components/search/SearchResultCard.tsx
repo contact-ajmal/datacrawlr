@@ -4,7 +4,6 @@ import { useRouter } from "next/navigation"
 import { motion } from "framer-motion"
 
 import { Badge } from "@/components/ui/badge"
-import { fadeUpIndexed } from "@/lib/motion-variants"
 import { MODALITY_ICONS } from "@/lib/modality-icons"
 import type { SearchResult } from "@/lib/types"
 import {
@@ -39,14 +38,13 @@ export function SearchResultCard({
     router.push(`/search?q=${encodeURIComponent(next)}`)
   }
 
+  void index
   return (
-    <motion.div
+    <div
       id={`result-${result.id}`}
-      variants={fadeUpIndexed}
-      custom={index}
       className={cn(
         "group bg-elevated border-subtle relative h-full overflow-hidden rounded-xl border p-5 transition-all duration-150",
-        "hover:border-strong hover:bg-[#10131A] hover:-translate-y-0.5",
+        "hover:border-strong hover:bg-[#10131A] hover:-translate-y-0.5 motion-reduce:hover:translate-y-0 motion-reduce:transition-none",
         highlighted &&
           "border-accent ring-accent-glow ring-2 transition-shadow"
       )}
@@ -93,9 +91,10 @@ export function SearchResultCard({
 
       <div className="mt-4 flex flex-wrap gap-1.5">
         {result.tags.slice(0, 6).map((tag) => (
-          <button
+          <motion.button
             key={tag}
             type="button"
+            whileTap={{ scale: 0.96 }}
             onClick={() => onTagClick(tag)}
             className="cursor-pointer"
             aria-label={`Add tag to search: ${tag}`}
@@ -103,7 +102,7 @@ export function SearchResultCard({
             <Badge variant="neutral" className="hover:border-strong">
               {tag}
             </Badge>
-          </button>
+          </motion.button>
         ))}
       </div>
 
@@ -122,6 +121,6 @@ export function SearchResultCard({
           </>
         ) : null}
       </div>
-    </motion.div>
+    </div>
   )
 }

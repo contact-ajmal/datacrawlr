@@ -4,6 +4,7 @@ import { notFound } from "next/navigation"
 import { DatasetDetailClient } from "@/components/dataset/DatasetDetailClient"
 import { DatasetHero } from "@/components/dataset/DatasetHero"
 import { DatasetWarnings } from "@/components/dataset/DatasetWarnings"
+import { PageTransition } from "@/components/motion/PageTransition"
 import {
   datasets,
   getDatasetBySlug,
@@ -53,10 +54,10 @@ export default async function DatasetPage({ params }: DatasetPageProps) {
   const related = getRelatedDatasets(slug, 3)
 
   return (
-    <>
+    <PageTransition>
       <DatasetHero dataset={dataset} />
       <DatasetWarnings warnings={dataset.warnings} />
       <DatasetDetailClient dataset={dataset} related={related} />
-    </>
+    </PageTransition>
   )
 }

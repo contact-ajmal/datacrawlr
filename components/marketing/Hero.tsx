@@ -135,9 +135,10 @@ export function Hero() {
           </span>
           <div className="flex flex-wrap justify-center gap-2">
             {SUGGESTIONS.map((s) => (
-              <button
+              <motion.button
                 key={s}
                 type="button"
+                whileTap={{ scale: 0.96 }}
                 onClick={() => setQuery(s)}
                 className="cursor-pointer"
                 aria-label={`Try search: ${s}`}
@@ -145,7 +146,7 @@ export function Hero() {
                 <Badge variant="neutral" className="hover:border-strong">
                   {s}
                 </Badge>
-              </button>
+              </motion.button>
             ))}
           </div>
         </motion.div>

@@ -28,6 +28,7 @@ export function StandardCard({ className, ref, ...props }: DivProps) {
       className={cn(
         "bg-elevated border-subtle rounded-xl border p-5 transition-all duration-150",
         "hover:border-strong hover:bg-[#10131A] hover:-translate-y-0.5",
+        "motion-reduce:hover:translate-y-0 motion-reduce:transition-none",
         className
       )}
       {...props}
