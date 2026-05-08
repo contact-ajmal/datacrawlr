@@ -22,6 +22,7 @@ dependencies = [
     "python-dotenv",
     "structlog",
     "opensearch-py",
+    "aiohttp",
     "pgvector",
     "sentence-transformers",
     "python-slugify",
@@ -90,4 +91,8 @@ filterwarnings = [
     # v1 alias for `model_json_schema()`); the field name is mandated by the
     # canonical Dataset spec, so silence it.
     "ignore:Field name \"schema\" in \"Dataset\" shadows an attribute:UserWarning",
+    # aiohttp 3.x emits a DeprecationWarning about `enable_cleanup_closed`
+    # being a no-op on Python 3.12+; the warning lives in opensearch-py's
+    # transport, not in our code.
+    "ignore:enable_cleanup_closed ignored:DeprecationWarning",
 ]

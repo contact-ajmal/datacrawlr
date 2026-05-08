@@ -21,6 +21,7 @@ app = Celery(
         "datacrawlr.tasks.crawl",
         "datacrawlr.tasks.normalize",
         "datacrawlr.tasks.enrich",
+        "datacrawlr.tasks.index",
     ],
 )
 

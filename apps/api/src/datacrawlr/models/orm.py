@@ -169,6 +169,11 @@ class DatasetRow(UUIDPrimaryKeyMixin, Base):
         Index("ix_datasets_popularity_score", "popularity_score"),
     )
 
+    @property
+    def dataset_id(self) -> str:
+        """String form of the row's UUID id; matches the Pydantic field."""
+        return str(self.id)
+
 
 class SourceRow(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     """Configured upstream sources (one per registered connector instance)."""
