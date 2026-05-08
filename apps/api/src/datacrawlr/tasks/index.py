@@ -16,10 +16,8 @@ from celery import shared_task
 from datacrawlr.db.session import get_sessionmaker
 from datacrawlr.models.orm import DatasetRow
 from datacrawlr.search.indexer import DatasetIndexer, row_to_dataset
-from datacrawlr.search.opensearch_client import (
-    close_opensearch_client,
-    get_opensearch_client,
-)
+from datacrawlr.search.opensearch_client import get_opensearch_client
+from datacrawlr.tasks._lifecycle import task_lifecycle
 from datacrawlr.utils.logger import get_logger
 
 log = get_logger(__name__)
@@ -44,10 +42,10 @@ def bulk_reindex_task(batch_size: int = 500) -> dict[str, int]:
 
 
 async def _index_one(dataset_id: str) -> dict[str, Any]:
-    sm = get_sessionmaker()
-    client = get_opensearch_client()
-    indexer = DatasetIndexer(client)
-    try:
+    async with task_lifecycle():
+        sm = get_sessionmaker()
+        client = get_opensearch_client()
+        indexer = DatasetIndexer(client)
         async with sm() as session:
             row = await session.get(DatasetRow, uuid.UUID(dataset_id))
             if row is None:
@@ -56,16 +54,12 @@ async def _index_one(dataset_id: str) -> dict[str, Any]:
             dataset = row_to_dataset(row)
             await indexer.index_dataset(dataset)
             return {"status": "indexed", "dataset_id": dataset_id, "slug": dataset.slug}
-    finally:
-        await close_opensearch_client()
 
 
 async def _reindex_all(batch_size: int) -> tuple[int, int]:
-    sm = get_sessionmaker()
-    client = get_opensearch_client()
-    indexer = DatasetIndexer(client)
-    try:
+    async with task_lifecycle():
+        sm = get_sessionmaker()
+        client = get_opensearch_client()
+        indexer = DatasetIndexer(client)
         async with sm() as session:
             return await indexer.reindex_all(session, batch_size=batch_size)
-    finally:
-        await close_opensearch_client()

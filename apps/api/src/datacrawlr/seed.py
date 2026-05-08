@@ -1,0 +1,75 @@
+"""Seed list of sources + upsert helpers.
+
+Lives inside the package (rather than under ``scripts/``) so it's importable
+from the CLI and from the bare-script runner without touching ``PYTHONPATH``.
+The thin runner at ``scripts/seed_sources.py`` delegates here.
+"""
+
+from __future__ import annotations
+
+import asyncio
+from typing import Any
+
+from rich.console import Console
+from rich.table import Table
+
+from datacrawlr.db.repositories.source import SourceRepository
+from datacrawlr.db.session import get_sessionmaker
+from datacrawlr.models.enums import SourcePlatform
+from datacrawlr.models.orm import SourceRow
+
+console = Console()
+
+
+SOURCES: list[dict[str, Any]] = [
+    {
+        "name": "huggingface",
+        "platform": SourcePlatform.HUGGINGFACE,
+        "base_url": "https://huggingface.co/api",
+        "refresh_cadence_seconds": 3600,  # hourly
+        "rate_limit_rps": 5.0,
+        "config": {"sort": "lastModified", "full": True},
+    },
+    # OpenML and Zenodo land in prompts 4.2 / 4.3.
+]
+
+
+async def upsert_all() -> list[tuple[str, str]]:
+    sm = get_sessionmaker()
+    sources = SourceRepository()
+    actions: list[tuple[str, str]] = []
+    async with sm() as session:
+        for entry in SOURCES:
+            existing = await sources.get_by_name(session, entry["name"])
+            if existing is None:
+                row = SourceRow(
+                    name=entry["name"],
+                    platform=entry["platform"],
+                    base_url=entry["base_url"],
+                    refresh_cadence_seconds=entry["refresh_cadence_seconds"],
+                    rate_limit_rps=entry["rate_limit_rps"],
+                    config=entry.get("config", {}),
+                )
+                session.add(row)
+                actions.append((entry["name"], "created"))
+            else:
+                existing.platform = entry["platform"]
+                existing.base_url = entry["base_url"]
+                existing.refresh_cadence_seconds = entry["refresh_cadence_seconds"]
+                existing.rate_limit_rps = entry["rate_limit_rps"]
+                merged = dict(existing.config or {})
+                merged.update(entry.get("config", {}))
+                existing.config = merged
+                actions.append((entry["name"], "updated"))
+        await session.commit()
+    return actions
+
+
+def run() -> None:
+    actions = asyncio.run(upsert_all())
+    table = Table(title="Seeded sources", header_style="bold")
+    table.add_column("Source")
+    table.add_column("Action")
+    for name, action in actions:
+        table.add_row(name, action)
+    console.print(table)

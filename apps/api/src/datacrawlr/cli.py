@@ -178,6 +178,14 @@ async def _health() -> None:
 # ---------------------------------------------------------------------------
 
 
+@app.command("seed-sources")
+def seed_sources_cmd() -> None:
+    """Upsert the seed list of sources into the ``sources`` table."""
+    from datacrawlr.seed import run
+
+    run()
+
+
 @app.command()
 def stats() -> None:
     """Print dataset / source aggregates."""

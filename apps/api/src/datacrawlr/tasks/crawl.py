@@ -38,6 +38,7 @@ from datacrawlr.db.repositories.source import SourceRepository
 from datacrawlr.db.session import get_sessionmaker
 from datacrawlr.models.enums import SourcePlatform
 from datacrawlr.models.orm import CrawlLogRow, SourceRow
+from datacrawlr.tasks._lifecycle import task_lifecycle
 from datacrawlr.tasks.celery_app import app
 from datacrawlr.tasks.normalize import normalize_dataset_task
 from datacrawlr.utils.http import HttpClient
@@ -99,6 +100,15 @@ async def _run_source_crawl_async(
     batch_size: int = 100,
     max_batches: int | None = None,
 ) -> dict[str, Any]:
+    async with task_lifecycle():
+        return await _run_source_crawl_inner(source_id, batch_size, max_batches)
+
+
+async def _run_source_crawl_inner(
+    source_id: uuid.UUID,
+    batch_size: int,
+    max_batches: int | None,
+) -> dict[str, Any]:
     sm = get_sessionmaker()
     sources = SourceRepository()
 
@@ -119,7 +129,10 @@ async def _run_source_crawl_async(
         platform = source.platform
         base_url = source.base_url
         rps = source.rate_limit_rps
-        last_run_at = source.last_run_at
+        # Use ``last_success_at`` for the incremental boundary —
+        # ``last_run_at`` was just stamped to "now" by mark_run_started, so
+        # passing it would truncate every freshly-modified item upstream.
+        last_run_at = source.last_success_at
         config = dict(source.config or {})
 
     cursor = config.get("last_cursor")
@@ -223,6 +236,11 @@ async def _run_source_crawl_async(
 
 
 async def _refresh_dataset_async(dataset_id: uuid.UUID) -> dict[str, Any]:
+    async with task_lifecycle():
+        return await _refresh_dataset_inner(dataset_id)
+
+
+async def _refresh_dataset_inner(dataset_id: uuid.UUID) -> dict[str, Any]:
     """Look up the dataset, fetch the latest from its source, fan out normalize."""
     from datacrawlr.models.orm import DatasetRow  # local import — DB-only path
 
@@ -269,6 +287,11 @@ async def _refresh_dataset_async(dataset_id: uuid.UUID) -> dict[str, Any]:
 
 
 async def _tick_scheduler_async() -> dict[str, Any]:
+    async with task_lifecycle():
+        return await _tick_scheduler_inner()
+
+
+async def _tick_scheduler_inner() -> dict[str, Any]:
     sm = get_sessionmaker()
     async with sm() as session:
         due = await SourceRepository().list_due_for_refresh(session)

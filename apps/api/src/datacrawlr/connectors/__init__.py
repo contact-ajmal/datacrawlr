@@ -1,5 +1,12 @@
-"""Connector framework for Datacrawlr sources."""
+"""Connector framework for Datacrawlr sources.
 
+Importing this package eagerly imports each concrete connector module so
+that ``BaseConnector.__init_subclass__`` runs and registers them. Add
+new connectors to the import block below alongside their module file.
+"""
+
+# Eager imports register concrete connectors via __init_subclass__.
+from datacrawlr.connectors import huggingface  # noqa: F401
 from datacrawlr.connectors.base import (
     BaseConnector,
     ConnectorContext,
