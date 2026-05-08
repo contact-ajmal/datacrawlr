@@ -1,0 +1,87 @@
+[project]
+name = "datacrawlr-api"
+version = "0.1.0"
+description = "Datacrawlr backend — metadata indexing platform that harvests dataset metadata via official APIs only."
+readme = "README.md"
+requires-python = ">=3.12"
+license = { text = "Proprietary" }
+authors = [{ name = "Datacrawlr" }]
+
+dependencies = [
+    "fastapi[standard]",
+    "uvicorn[standard]",
+    "pydantic",
+    "pydantic-settings",
+    "sqlalchemy[asyncio]",
+    "asyncpg",
+    "alembic",
+    "celery[redis]",
+    "redis",
+    "httpx",
+    "tenacity",
+    "python-dotenv",
+    "structlog",
+    "opensearch-py",
+    "pgvector",
+    "sentence-transformers",
+    "python-slugify",
+    "python-dateutil",
+    "rich",
+    "typer",
+    "aiofiles",
+    "protego",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest",
+    "pytest-asyncio",
+    "pytest-cov",
+    "httpx[cli]",
+    "ruff",
+    "mypy",
+    "types-python-dateutil",
+]
+
+[project.scripts]
+datacrawlr = "datacrawlr.cli:app"
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/datacrawlr"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+src = ["src", "tests"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP", "RUF"]
+
+[tool.ruff.format]
+docstring-code-format = true
+
+[tool.mypy]
+strict = true
+python_version = "3.12"
+files = ["src", "tests"]
+
+[[tool.mypy.overrides]]
+module = [
+    "celery.*",
+    "opensearchpy.*",
+    "pgvector.*",
+    "sentence_transformers.*",
+    "protego.*",
+    "slugify.*",
+    "aiofiles.*",
+]
+ignore_missing_imports = true
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+testpaths = ["tests"]
+addopts = "-ra --strict-markers"

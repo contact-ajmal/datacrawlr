@@ -43,3 +43,18 @@ next-env.d.ts
 
 # Claude Code conversation exports (timestamped)
 20[0-9][0-9]-*-phase-*.txt
+
+# Python (backend at apps/api/)
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.venv/
+venv/
+.ruff_cache/
+.pytest_cache/
+.mypy_cache/
+.coverage
+.coverage.*
+htmlcov/
+dist/

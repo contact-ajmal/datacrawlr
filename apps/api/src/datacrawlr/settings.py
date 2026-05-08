@@ -1,0 +1,96 @@
+"""Application settings loaded from the environment.
+
+Resolution order, top-down:
+    1. Real environment variables (set in shell, Docker, or systemd).
+    2. ``apps/api/.env.local`` — developer's local overrides (gitignored).
+    3. ``apps/api/.env`` — committed defaults if present.
+
+``.env.example`` is documentation only; it is never read at runtime.
+"""
+
+from __future__ import annotations
+
+from functools import lru_cache
+from pathlib import Path
+from typing import Literal
+
+from pydantic import Field, HttpUrl, RedisDsn, field_validator
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+_API_DIR = Path(__file__).resolve().parents[2]
+
+
+class Settings(BaseSettings):
+    model_config = SettingsConfigDict(
+        env_file=(_API_DIR / ".env", _API_DIR / ".env.local"),
+        env_file_encoding="utf-8",
+        case_sensitive=False,
+        extra="ignore",
+    )
+
+    # --- Database ----------------------------------------------------------
+    database_url: str = Field(
+        default="postgresql+asyncpg://datacrawlr:datacrawlr@localhost:5432/datacrawlr",
+        description="SQLAlchemy async URL. Must use the asyncpg driver.",
+    )
+
+    # --- Redis -------------------------------------------------------------
+    redis_url: RedisDsn = Field(default=RedisDsn("redis://localhost:6379/0"))
+
+    # --- OpenSearch --------------------------------------------------------
+    opensearch_url: HttpUrl = Field(default=HttpUrl("http://localhost:9200"))
+    opensearch_username: str = Field(default="admin")
+    opensearch_password: str = Field(default="")
+
+    # --- Source API credentials (all optional) -----------------------------
+    huggingface_token: str = Field(default="")
+    github_token: str = Field(default="")
+    kaggle_api_token: str = Field(default="")
+    kaggle_username: str = Field(default="")
+    kaggle_key: str = Field(default="")
+
+    # --- Application -------------------------------------------------------
+    app_env: Literal["development", "staging", "production", "test"] = "development"
+    log_level: Literal["DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"] = "INFO"
+    user_agent: str = "Datacrawlr/0.1 (+https://datacrawlr.com/bot)"
+
+    # --- Crawl politeness --------------------------------------------------
+    default_rate_limit_rps: float = 2.0
+    default_timeout_seconds: float = 30.0
+
+    # --- CORS --------------------------------------------------------------
+    frontend_urls: list[str] = Field(
+        default_factory=lambda: ["http://localhost:3000"],
+        description="Comma-separated list of allowed frontend origins.",
+    )
+
+    @field_validator("frontend_urls", mode="before")
+    @classmethod
+    def _split_csv(cls, value: str | list[str]) -> list[str]:
+        if isinstance(value, str):
+            return [origin.strip() for origin in value.split(",") if origin.strip()]
+        return value
+
+    @field_validator("database_url")
+    @classmethod
+    def _require_asyncpg(cls, value: str) -> str:
+        if not value.startswith("postgresql+asyncpg://"):
+            raise ValueError(
+                "DATABASE_URL must use the asyncpg driver "
+                "(postgresql+asyncpg://...). Got: " + value.split("://", 1)[0] + "://"
+            )
+        return value
+
+    @property
+    def is_development(self) -> bool:
+        return self.app_env == "development"
+
+    @property
+    def is_production(self) -> bool:
+        return self.app_env == "production"
+
+
+@lru_cache(maxsize=1)
+def get_settings() -> Settings:
+    """Return a cached Settings instance."""
+    return Settings()
