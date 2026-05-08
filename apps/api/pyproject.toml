@@ -85,3 +85,9 @@ ignore_missing_imports = true
 asyncio_mode = "auto"
 testpaths = ["tests"]
 addopts = "-ra --strict-markers"
+filterwarnings = [
+    # Pydantic v2 flags `schema` as shadowing `BaseModel.schema()` (a deprecated
+    # v1 alias for `model_json_schema()`); the field name is mandated by the
+    # canonical Dataset spec, so silence it.
+    "ignore:Field name \"schema\" in \"Dataset\" shadows an attribute:UserWarning",
+]

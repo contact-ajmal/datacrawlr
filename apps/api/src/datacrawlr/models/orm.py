@@ -1,0 +1,272 @@
+"""SQLAlchemy ORM models that mirror the canonical Pydantic schema.
+
+The public surface (column names, field types, enum values) deliberately
+matches ``datacrawlr.models.dataset`` so that ``Dataset.model_validate(row)``
+works without translation.
+
+PostgreSQL-specific types are used throughout: JSONB for nested objects,
+ARRAY for repeated scalars, ENUM for closed-set strings, and pgvector's
+``Vector`` for the dense embedding.
+"""
+
+from __future__ import annotations
+
+import uuid
+from datetime import datetime
+from typing import Any
+
+from pgvector.sqlalchemy import Vector
+from sqlalchemy import (
+    Boolean,
+    DateTime,
+    Float,
+    ForeignKey,
+    Index,
+    Integer,
+    String,
+    Text,
+    UniqueConstraint,
+    Uuid,
+)
+from sqlalchemy import (
+    Enum as SAEnum,
+)
+from sqlalchemy.dialects.postgresql import ARRAY, JSONB
+from sqlalchemy.orm import Mapped, mapped_column
+
+from datacrawlr.db.base import Base, TimestampMixin, UUIDPrimaryKeyMixin
+from datacrawlr.models.enums import AccessType, LicenseType, MLTask, Modality, SourcePlatform
+
+EMBEDDING_DIM = 768
+
+# Reusable enum types — naming them keeps the generated PostgreSQL type
+# names stable across migrations.
+_modality_enum = SAEnum(Modality, name="modality", values_callable=lambda e: [m.value for m in e])
+_ml_task_enum = SAEnum(MLTask, name="ml_task", values_callable=lambda e: [m.value for m in e])
+_license_type_enum = SAEnum(
+    LicenseType, name="license_type", values_callable=lambda e: [m.value for m in e]
+)
+_access_type_enum = SAEnum(
+    AccessType, name="access_type", values_callable=lambda e: [m.value for m in e]
+)
+_source_platform_enum = SAEnum(
+    SourcePlatform, name="source_platform", values_callable=lambda e: [m.value for m in e]
+)
+
+
+class DatasetRow(UUIDPrimaryKeyMixin, Base):
+    """One row per canonical dataset. Mirrors ``models.dataset.Dataset``."""
+
+    __tablename__ = "datasets"
+
+    # --- Identity ----------------------------------------------------------
+    slug: Mapped[str] = mapped_column(String(255), nullable=False, unique=True)
+    name: Mapped[str] = mapped_column(String(512), nullable=False)
+    description: Mapped[str] = mapped_column(Text, nullable=False)
+    long_description: Mapped[str | None] = mapped_column(Text, nullable=True)
+
+    # --- Source attribution ------------------------------------------------
+    source_platform: Mapped[str] = mapped_column(String(64), nullable=False)
+    source_url: Mapped[str] = mapped_column(Text, nullable=False)
+    source_native_id: Mapped[str] = mapped_column(String(512), nullable=False)
+    download_url: Mapped[str | None] = mapped_column(Text, nullable=True)
+
+    # --- Licensing & access ------------------------------------------------
+    license: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    license_type: Mapped[LicenseType | None] = mapped_column(_license_type_enum, nullable=True)
+    license_intelligence: Mapped[dict[str, Any] | None] = mapped_column(JSONB, nullable=True)
+    access_type: Mapped[AccessType] = mapped_column(_access_type_enum, nullable=False)
+
+    # --- Citation & provenance ---------------------------------------------
+    citation: Mapped[str | None] = mapped_column(Text, nullable=True)
+    doi: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    creators: Mapped[list[dict[str, Any]]] = mapped_column(
+        JSONB, nullable=False, default=list, server_default="[]"
+    )
+    organization: Mapped[str | None] = mapped_column(String(255), nullable=True)
+
+    # --- Content classification --------------------------------------------
+    tags: Mapped[list[str]] = mapped_column(
+        ARRAY(String), nullable=False, default=list, server_default="{}"
+    )
+    modality: Mapped[Modality] = mapped_column(_modality_enum, nullable=False)
+    ml_task: Mapped[list[MLTask]] = mapped_column(
+        ARRAY(_ml_task_enum), nullable=False, default=list, server_default="{}"
+    )
+    domain: Mapped[list[str]] = mapped_column(
+        ARRAY(String), nullable=False, default=list, server_default="{}"
+    )
+    file_formats: Mapped[list[str]] = mapped_column(
+        ARRAY(String), nullable=False, default=list, server_default="{}"
+    )
+    language: Mapped[list[str]] = mapped_column(
+        ARRAY(String), nullable=False, default=list, server_default="{}"
+    )
+    geographic_scope: Mapped[list[str] | None] = mapped_column(ARRAY(String), nullable=True)
+
+    # --- Size & shape ------------------------------------------------------
+    size_bytes: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    num_files: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    num_rows: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    schema: Mapped[list[dict[str, Any]] | None] = mapped_column(JSONB, nullable=True)
+
+    # --- Temporal (source-reported, not row audit) -------------------------
+    created_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    updated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    indexed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    last_seen_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+
+    # --- Versioning --------------------------------------------------------
+    version: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    update_frequency: Mapped[str | None] = mapped_column(String(64), nullable=True)
+
+    # --- Discovery signals -------------------------------------------------
+    api_available: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default="false"
+    )
+    benchmark_available: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default="false"
+    )
+    checksum: Mapped[str | None] = mapped_column(String(255), nullable=True)
+
+    # --- Quality & enrichment (computed) -----------------------------------
+    metadata_quality_score: Mapped[float] = mapped_column(
+        Float, nullable=False, default=0.0, server_default="0"
+    )
+    popularity_score: Mapped[float] = mapped_column(
+        Float, nullable=False, default=0.0, server_default="0"
+    )
+    freshness_score: Mapped[float] = mapped_column(
+        Float, nullable=False, default=0.0, server_default="0"
+    )
+    citations_count: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=0, server_default="0"
+    )
+    downloads_count: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    embedding: Mapped[list[float] | None] = mapped_column(Vector(EMBEDDING_DIM), nullable=True)
+
+    # --- AI enrichment (computed) ------------------------------------------
+    ai_summary: Mapped[str | None] = mapped_column(Text, nullable=True)
+    ai_insights: Mapped[list[str] | None] = mapped_column(JSONB, nullable=True)
+    warnings: Mapped[list[dict[str, Any]]] = mapped_column(
+        JSONB, nullable=False, default=list, server_default="[]"
+    )
+
+    # --- Lineage -----------------------------------------------------------
+    derived_from: Mapped[list[str]] = mapped_column(
+        ARRAY(String), nullable=False, default=list, server_default="{}"
+    )
+    related_to: Mapped[list[str]] = mapped_column(
+        ARRAY(String), nullable=False, default=list, server_default="{}"
+    )
+
+    __table_args__ = (
+        UniqueConstraint("source_platform", "source_native_id", name="uq_dataset_source_native"),
+        Index("ix_datasets_source_platform", "source_platform"),
+        Index("ix_datasets_doi", "doi"),
+        Index("ix_datasets_created_at", "created_at"),
+        Index("ix_datasets_updated_at", "updated_at"),
+        Index("ix_datasets_popularity_score", "popularity_score"),
+    )
+
+
+class SourceRow(UUIDPrimaryKeyMixin, TimestampMixin, Base):
+    """Configured upstream sources (one per registered connector instance)."""
+
+    __tablename__ = "sources"
+
+    name: Mapped[str] = mapped_column(String(255), nullable=False, unique=True)
+    platform: Mapped[SourcePlatform] = mapped_column(_source_platform_enum, nullable=False)
+    base_url: Mapped[str] = mapped_column(Text, nullable=False)
+    refresh_cadence_seconds: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=86_400, server_default="86400"
+    )
+    rate_limit_rps: Mapped[float] = mapped_column(
+        Float, nullable=False, default=2.0, server_default="2"
+    )
+    last_run_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    last_success_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    total_datasets: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=0, server_default="0"
+    )
+    status: Mapped[str] = mapped_column(
+        String(32), nullable=False, default="active", server_default="active"
+    )
+    config: Mapped[dict[str, Any]] = mapped_column(
+        JSONB, nullable=False, default=dict, server_default="{}"
+    )
+
+    __table_args__ = (Index("ix_sources_platform", "platform"),)
+
+
+class CrawlLogRow(UUIDPrimaryKeyMixin, TimestampMixin, Base):
+    """One row per crawl run, finished or in-flight."""
+
+    __tablename__ = "crawl_logs"
+
+    source_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("sources.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    status: Mapped[str] = mapped_column(String(32), nullable=False)
+    datasets_seen: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=0, server_default="0"
+    )
+    datasets_new: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=0, server_default="0"
+    )
+    datasets_updated: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=0, server_default="0"
+    )
+    errors_count: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=0, server_default="0"
+    )
+    error_summary: Mapped[str | None] = mapped_column(Text, nullable=True)
+    # ``metadata`` is reserved on Declarative, so we name the attribute ``meta``
+    # while keeping the SQL column name ``metadata`` for downstream queries.
+    meta: Mapped[dict[str, Any]] = mapped_column(
+        "metadata",
+        JSONB,
+        nullable=False,
+        default=dict,
+        server_default="{}",
+    )
+
+    __table_args__ = (
+        Index("ix_crawl_logs_source_id", "source_id"),
+        Index("ix_crawl_logs_started_at", "started_at"),
+    )
+
+
+class TakedownRow(UUIDPrimaryKeyMixin, TimestampMixin, Base):
+    """Compliance: source-requested removal records."""
+
+    __tablename__ = "takedowns"
+
+    dataset_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("datasets.id", ondelete="SET NULL"),
+        nullable=True,
+    )
+    requested_by: Mapped[str] = mapped_column(String(255), nullable=False)
+    reason: Mapped[str] = mapped_column(Text, nullable=False)
+    status: Mapped[str] = mapped_column(
+        String(32), nullable=False, default="open", server_default="open"
+    )
+    requested_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    resolved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    notes: Mapped[str | None] = mapped_column(Text, nullable=True)
+
+    __table_args__ = (Index("ix_takedowns_dataset_id", "dataset_id"),)
+
+
+__all__ = [
+    "EMBEDDING_DIM",
+    "CrawlLogRow",
+    "DatasetRow",
+    "SourceRow",
+    "TakedownRow",
+]
