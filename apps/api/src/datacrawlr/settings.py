@@ -12,10 +12,10 @@ from __future__ import annotations
 
 from functools import lru_cache
 from pathlib import Path
-from typing import Literal
+from typing import Annotated, Literal
 
 from pydantic import Field, HttpUrl, RedisDsn, field_validator
-from pydantic_settings import BaseSettings, SettingsConfigDict
+from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 
 _API_DIR = Path(__file__).resolve().parents[2]
 
@@ -59,7 +59,9 @@ class Settings(BaseSettings):
     default_timeout_seconds: float = 30.0
 
     # --- CORS --------------------------------------------------------------
-    frontend_urls: list[str] = Field(
+    # ``NoDecode`` keeps pydantic-settings from JSON-parsing the env value;
+    # the validator below splits a plain comma-separated string instead.
+    frontend_urls: Annotated[list[str], NoDecode] = Field(
         default_factory=lambda: ["http://localhost:3000"],
         description="Comma-separated list of allowed frontend origins.",
     )

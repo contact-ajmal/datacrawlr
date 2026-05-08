@@ -1,0 +1,27 @@
+# Keep build context lean.
+.venv/
+__pycache__/
+*.py[cod]
+*.egg-info/
+.ruff_cache/
+.pytest_cache/
+.mypy_cache/
+.coverage*
+htmlcov/
+
+# Local secrets and notes
+.env
+.env.local
+*.log
+
+# Tooling artifacts that don't belong in the image
+dist/
+build/
+.git/
+.github/
+.idea/
+.vscode/
+.DS_Store
+
+# Tests come along only because the dev extras need them; if you ever ship
+# a slimmer image, drop ``COPY src/`` -> ``COPY src/ src/`` and skip tests.

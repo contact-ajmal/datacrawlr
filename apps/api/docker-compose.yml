@@ -1,0 +1,187 @@
+# Datacrawlr local development stack.
+#
+# Run from this directory: `make up` (after copying .env.example to .env).
+# Service hostnames inside the network use the service names below; the host
+# machine reaches each service through the published port (left of the colon).
+
+name: datacrawlr
+
+x-api-base: &api-base
+  image: datacrawlr-api:latest
+  env_file:
+    - .env
+  environment:
+    # Override the URLs from .env so containerized services connect via the
+    # docker network instead of localhost. .env keeps the local-dev defaults
+    # (localhost:5432 etc) so `uv run` outside docker keeps working.
+    DATABASE_URL: postgresql+asyncpg://datacrawlr:datacrawlr@postgres:5432/datacrawlr
+    REDIS_URL: redis://redis:6379/0
+    OPENSEARCH_URL: http://opensearch:9200
+  depends_on:
+    postgres:
+      condition: service_healthy
+    redis:
+      condition: service_healthy
+    opensearch:
+      condition: service_healthy
+  networks:
+    - datacrawlr_net
+
+services:
+  postgres:
+    image: pgvector/pgvector:pg16
+    container_name: datacrawlr-postgres
+    environment:
+      POSTGRES_USER: datacrawlr
+      POSTGRES_PASSWORD: datacrawlr
+      POSTGRES_DB: datacrawlr
+    ports:
+      - "5432:5432"
+    volumes:
+      - datacrawlr_pg_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U datacrawlr -d datacrawlr"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    networks:
+      - datacrawlr_net
+
+  redis:
+    image: redis:7-alpine
+    container_name: datacrawlr-redis
+    command: ["redis-server", "--appendonly", "yes"]
+    ports:
+      - "6379:6379"
+    volumes:
+      - datacrawlr_redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    networks:
+      - datacrawlr_net
+
+  opensearch:
+    image: opensearchproject/opensearch:2.13.0
+    container_name: datacrawlr-opensearch
+    environment:
+      cluster.name: datacrawlr-cluster
+      node.name: datacrawlr-node
+      discovery.type: single-node
+      bootstrap.memory_lock: "true"
+      DISABLE_SECURITY_PLUGIN: "true"
+      DISABLE_INSTALL_DEMO_CONFIG: "true"
+      OPENSEARCH_JAVA_OPTS: "-Xms512m -Xmx512m"
+    ulimits:
+      memlock:
+        soft: -1
+        hard: -1
+      nofile:
+        soft: 65536
+        hard: 65536
+    ports:
+      - "9200:9200"
+    volumes:
+      - datacrawlr_os_data:/usr/share/opensearch/data
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://localhost:9200 >/dev/null"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+    networks:
+      - datacrawlr_net
+
+  opensearch-dashboards:
+    image: opensearchproject/opensearch-dashboards:2.13.0
+    container_name: datacrawlr-opensearch-dashboards
+    environment:
+      OPENSEARCH_HOSTS: '["http://opensearch:9200"]'
+      DISABLE_SECURITY_DASHBOARDS_PLUGIN: "true"
+    ports:
+      - "5601:5601"
+    depends_on:
+      opensearch:
+        condition: service_healthy
+    networks:
+      - datacrawlr_net
+
+  api:
+    <<: *api-base
+    container_name: datacrawlr-api
+    build:
+      context: .
+      dockerfile: Dockerfile
+    command:
+      [
+        "uvicorn",
+        "datacrawlr.api.main:app",
+        "--host",
+        "0.0.0.0",
+        "--port",
+        "8000",
+        "--reload",
+        "--reload-dir",
+        "/app/src",
+      ]
+    ports:
+      - "8000:8000"
+    volumes:
+      # Hot-reload the source from the host. Bind mounts let uvicorn --reload
+      # see file changes without rebuilding the image.
+      - ./src:/app/src
+      - ./alembic:/app/alembic
+      - ./alembic.ini:/app/alembic.ini
+
+  worker:
+    <<: *api-base
+    container_name: datacrawlr-worker
+    command:
+      [
+        "celery",
+        "-A",
+        "datacrawlr.tasks.celery_app",
+        "worker",
+        "--loglevel=info",
+      ]
+    volumes:
+      - ./src:/app/src
+
+  beat:
+    <<: *api-base
+    container_name: datacrawlr-beat
+    command:
+      [
+        "celery",
+        "-A",
+        "datacrawlr.tasks.celery_app",
+        "beat",
+        "--loglevel=info",
+      ]
+    volumes:
+      - ./src:/app/src
+
+  flower:
+    image: mher/flower:2.0
+    container_name: datacrawlr-flower
+    environment:
+      CELERY_BROKER_URL: redis://redis:6379/0
+      FLOWER_PORT: 5555
+    ports:
+      - "5555:5555"
+    depends_on:
+      redis:
+        condition: service_healthy
+    networks:
+      - datacrawlr_net
+
+networks:
+  datacrawlr_net:
+    name: datacrawlr_net
+    driver: bridge
+
+volumes:
+  datacrawlr_pg_data:
+  datacrawlr_redis_data:
+  datacrawlr_os_data:
