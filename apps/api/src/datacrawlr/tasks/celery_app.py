@@ -38,5 +38,9 @@ app.conf.update(
     beat_schedule={},
 )
 
+# Importing the schedules module installs entries on app.conf.beat_schedule.
+# Done at the bottom because it depends on `app` being defined above.
+from datacrawlr.tasks import schedules as _schedules  # noqa: E402, F401
+
 if __name__ == "__main__":  # pragma: no cover
     app.start()

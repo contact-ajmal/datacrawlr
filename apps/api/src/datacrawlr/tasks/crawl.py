@@ -1,11 +1,302 @@
-"""Crawl Celery tasks.
+"""Crawl orchestration tasks.
 
-Stub for Phase 1; Phase 4 fills this in with per-source crawl tasks.
-The module must be importable so ``celery_app.include`` resolves at startup.
+The Celery surface is intentionally thin: each task wraps an ``asyncio.run``
+call into an async helper. That keeps the actual work testable without
+spinning up Celery, and keeps the task functions readable.
+
+Lifecycle of ``run_source_crawl``:
+
+    1. Open a session, look up the ``SourceRow``, resolve the connector
+       class from the registry by ``source_platform``.
+    2. Call ``SourceRepository.mark_run_started`` to open a ``CrawlLogRow``
+       and stamp ``last_run_at`` on the source so concurrent ticks don't
+       double-fire it. Commit so the row is visible.
+    3. Drive the connector in a fresh ``HttpClient`` + per-source rate
+       limiter. For each batch, fan out one ``normalize.dataset`` task per
+       ``RawDataset`` and advance the cursor.
+    4. On clean exit: persist the new cursor on ``SourceRow.config`` and
+       call ``mark_run_completed`` with the run stats.
+    5. On failure: close the crawl log with ``status="failed"`` and a
+       short error summary, then re-raise so Celery applies the retry
+       policy declared on the task.
 """
 
 from __future__ import annotations
 
-from datacrawlr.tasks.celery_app import app
+import asyncio
+import time
+import uuid
+from typing import Any
 
-__all__ = ["app"]
+from datacrawlr.compliance.rate_limit import RateLimiter
+from datacrawlr.connectors.base import ConnectorContext
+from datacrawlr.connectors.registry import (
+    ConnectorRegistrationError,
+    get_connector,
+)
+from datacrawlr.db.repositories.source import SourceRepository
+from datacrawlr.db.session import get_sessionmaker
+from datacrawlr.models.enums import SourcePlatform
+from datacrawlr.models.orm import CrawlLogRow, SourceRow
+from datacrawlr.tasks.celery_app import app
+from datacrawlr.tasks.normalize import normalize_dataset_task
+from datacrawlr.utils.http import HttpClient
+from datacrawlr.utils.logger import get_logger
+
+log = get_logger(__name__)
+
+
+# ---------------------------------------------------------------------------
+# Public Celery tasks
+# ---------------------------------------------------------------------------
+
+
+@app.task(  # type: ignore[untyped-decorator]
+    name="crawl.run_source",
+    bind=True,
+    max_retries=3,
+    default_retry_delay=300,
+)
+def run_source_crawl(
+    self: Any,
+    source_id: str,
+    batch_size: int = 100,
+    max_batches: int | None = None,
+) -> dict[str, Any]:
+    """Run a full crawl of one source. Retries with backoff on failure."""
+    try:
+        return asyncio.run(
+            _run_source_crawl_async(
+                uuid.UUID(source_id),
+                batch_size=batch_size,
+                max_batches=max_batches,
+            )
+        )
+    except Exception as exc:  # pragma: no cover — exercised via Celery
+        log.error("crawl_failed", source_id=source_id, error=str(exc))
+        raise self.retry(exc=exc) from exc
+
+
+@app.task(name="crawl.refresh_dataset")  # type: ignore[untyped-decorator]
+def refresh_dataset_task(dataset_id: str) -> dict[str, Any]:
+    """Refresh a single dataset's metadata from its source."""
+    return asyncio.run(_refresh_dataset_async(uuid.UUID(dataset_id)))
+
+
+@app.task(name="crawl.tick_scheduler")  # type: ignore[untyped-decorator]
+def tick_scheduler() -> dict[str, Any]:
+    """Find sources due for refresh and enqueue ``crawl.run_source`` for each."""
+    return asyncio.run(_tick_scheduler_async())
+
+
+# ---------------------------------------------------------------------------
+# Async helpers — testable without Celery.
+# ---------------------------------------------------------------------------
+
+
+async def _run_source_crawl_async(
+    source_id: uuid.UUID,
+    batch_size: int = 100,
+    max_batches: int | None = None,
+) -> dict[str, Any]:
+    sm = get_sessionmaker()
+    sources = SourceRepository()
+
+    # Open the run + capture the source snapshot.
+    async with sm() as session:
+        source = await session.get(SourceRow, source_id)
+        if source is None:
+            raise ValueError(f"source {source_id} not found")
+        try:
+            connector_cls = get_connector(source.platform)
+        except ConnectorRegistrationError as exc:
+            raise ValueError(f"no connector registered for platform {source.platform!r}") from exc
+
+        crawl_log = await sources.mark_run_started(session, source.id)
+        await session.commit()
+
+        crawl_log_id = crawl_log.id
+        platform = source.platform
+        base_url = source.base_url
+        rps = source.rate_limit_rps
+        last_run_at = source.last_run_at
+        config = dict(source.config or {})
+
+    cursor = config.get("last_cursor")
+    rate_limiter = RateLimiter(rps=rps)
+    stats: dict[str, Any] = {
+        "datasets_seen": 0,
+        "datasets_new": 0,
+        "datasets_updated": 0,
+        "errors_count": 0,
+    }
+    error_summary: str | None = None
+
+    try:
+        async with HttpClient(base_url=base_url) as http:
+            connector = connector_cls(http, rate_limiter)
+            ctx = ConnectorContext(
+                source_id=source_id,
+                last_run_at=last_run_at,
+                cursor=cursor,
+                config=config,
+            )
+
+            batches_done = 0
+            while True:
+                started = time.perf_counter()
+                result = await connector.fetch_batch(ctx, batch_size=batch_size)
+                duration_ms = round((time.perf_counter() - started) * 1000, 1)
+                log.info(
+                    "crawl_batch_fetched",
+                    source_id=str(source_id),
+                    platform=_platform_value(platform),
+                    batch=batches_done,
+                    fetched=len(result.datasets),
+                    has_more=result.has_more,
+                    duration_ms=duration_ms,
+                )
+
+                for raw in result.datasets:
+                    normalize_dataset_task.delay(
+                        raw.model_dump(mode="json"),
+                        _platform_value(platform),
+                    )
+                    stats["datasets_seen"] += 1
+                stats["errors_count"] += len(result.errors)
+
+                ctx = ctx.model_copy(update={"cursor": result.next_cursor})
+                cursor = result.next_cursor
+                batches_done += 1
+
+                if not result.has_more:
+                    break
+                if max_batches is not None and batches_done >= max_batches:
+                    break
+    except Exception as exc:
+        error_summary = f"{type(exc).__name__}: {exc!s}"
+        stats["errors_count"] += 1
+        log.error(
+            "crawl_run_failed",
+            source_id=str(source_id),
+            platform=_platform_value(platform),
+            error=error_summary,
+        )
+        async with sm() as session:
+            await sources.mark_run_completed(
+                session,
+                crawl_log_id,
+                {**stats, "status": "failed", "error_summary": error_summary},
+            )
+            await session.commit()
+        raise
+
+    # Happy-path close-out: write back the new cursor and mark the run done.
+    async with sm() as session:
+        source = await session.get(SourceRow, source_id)
+        if source is not None:
+            new_config = dict(source.config or {})
+            if cursor is None:
+                new_config.pop("last_cursor", None)
+            else:
+                new_config["last_cursor"] = cursor
+            source.config = new_config
+        await sources.mark_run_completed(
+            session,
+            crawl_log_id,
+            {**stats, "status": "succeeded"},
+        )
+        await session.commit()
+
+    log.info(
+        "crawl_run_succeeded",
+        source_id=str(source_id),
+        platform=_platform_value(platform),
+        **stats,
+    )
+    return {
+        "source_id": str(source_id),
+        "crawl_log_id": str(crawl_log_id),
+        "status": "succeeded",
+        **stats,
+    }
+
+
+async def _refresh_dataset_async(dataset_id: uuid.UUID) -> dict[str, Any]:
+    """Look up the dataset, fetch the latest from its source, fan out normalize."""
+    from datacrawlr.models.orm import DatasetRow  # local import — DB-only path
+
+    sm = get_sessionmaker()
+    async with sm() as session:
+        row = await session.get(DatasetRow, dataset_id)
+        if row is None:
+            return {"status": "missing", "dataset_id": str(dataset_id)}
+
+        try:
+            platform_enum = SourcePlatform(row.source_platform)
+            connector_cls = get_connector(platform_enum)
+        except (ValueError, ConnectorRegistrationError) as exc:
+            return {
+                "status": "no_connector",
+                "dataset_id": str(dataset_id),
+                "error": str(exc),
+            }
+
+        # Look up the source for base_url + rate limit. We pick the first
+        # source whose platform matches; multi-source-per-platform setups
+        # should resolve via the dataset's source_native_id pattern in
+        # later iterations.
+        source_repo = SourceRepository()
+        sources = await source_repo.list(session, {"platform": platform_enum}, limit=1)
+        source = sources[0] if sources else None
+
+    if source is None:
+        return {
+            "status": "no_source_configured",
+            "dataset_id": str(dataset_id),
+            "platform": platform_enum.value,
+        }
+
+    rate_limiter = RateLimiter(rps=source.rate_limit_rps)
+    async with HttpClient(base_url=source.base_url) as http:
+        connector = connector_cls(http, rate_limiter)
+        raw = await connector.fetch_one(row.source_native_id)
+        if raw is None:
+            return {"status": "missing_upstream", "dataset_id": str(dataset_id)}
+        normalize_dataset_task.delay(raw.model_dump(mode="json"), platform_enum.value)
+
+    return {"status": "queued_normalize", "dataset_id": str(dataset_id)}
+
+
+async def _tick_scheduler_async() -> dict[str, Any]:
+    sm = get_sessionmaker()
+    async with sm() as session:
+        due = await SourceRepository().list_due_for_refresh(session)
+    enqueued = []
+    for source in due:
+        run_source_crawl.delay(str(source.id))
+        enqueued.append(str(source.id))
+    log.info("tick_scheduler", enqueued_count=len(enqueued))
+    return {"enqueued": enqueued, "count": len(enqueued)}
+
+
+# ---------------------------------------------------------------------------
+# Helpers
+# ---------------------------------------------------------------------------
+
+
+def _platform_value(platform: SourcePlatform | str) -> str:
+    return platform.value if hasattr(platform, "value") else str(platform)
+
+
+# Suppress "imported but unused" for CrawlLogRow — kept around so callers
+# importing this module also get the row class for typing.
+__all__ = [
+    "CrawlLogRow",
+    "_refresh_dataset_async",
+    "_run_source_crawl_async",
+    "_tick_scheduler_async",
+    "refresh_dataset_task",
+    "run_source_crawl",
+    "tick_scheduler",
+]

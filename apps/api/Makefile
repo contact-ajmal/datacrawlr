@@ -71,6 +71,23 @@ shell: ## Bash shell inside the api container.
 test: ## Run the test suite inside the api container.
 	$(COMPOSE) exec $(SERVICE) pytest -v
 
+# ---------------------------------------------------------------------------
+# Operations
+# ---------------------------------------------------------------------------
+
+crawl: ## Run a one-off crawl: `make crawl s=<source-name> [n=<max-batches>]`
+	@if [ -z "$(s)" ]; then echo "usage: make crawl s=<source-name> [n=<max-batches>]"; exit 1; fi
+	$(COMPOSE) exec $(SERVICE) python -m datacrawlr.cli crawl $(s) $(if $(n),--max-batches $(n),)
+
+sources: ## List configured sources and which connectors are wired up.
+	$(COMPOSE) exec $(SERVICE) python -m datacrawlr.cli list-sources
+
+api-health: ## Print backend dependency health from inside the container.
+	$(COMPOSE) exec $(SERVICE) python -m datacrawlr.cli health
+
+api-stats: ## Print dataset and source aggregates.
+	$(COMPOSE) exec $(SERVICE) python -m datacrawlr.cli stats
+
 lint: ## ruff check + ruff format --check + mypy (host venv).
 	uv run --no-sync ruff check src tests
 	uv run --no-sync ruff format --check src tests
