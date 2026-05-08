@@ -30,7 +30,15 @@ SOURCES: list[dict[str, Any]] = [
         "rate_limit_rps": 5.0,
         "config": {"sort": "lastModified", "full": True},
     },
-    # OpenML and Zenodo land in prompts 4.2 / 4.3.
+    {
+        "name": "openml",
+        "platform": SourcePlatform.OPENML,
+        "base_url": "https://www.openml.org/api/v1/json",
+        "refresh_cadence_seconds": 86_400,  # daily — OpenML changes slowly
+        "rate_limit_rps": 2.0,
+        "config": {"status": "active"},
+    },
+    # Zenodo lands in prompt 4.3.
 ]
 
 
