@@ -38,7 +38,14 @@ SOURCES: list[dict[str, Any]] = [
         "rate_limit_rps": 2.0,
         "config": {"status": "active"},
     },
-    # Zenodo lands in prompt 4.3.
+    {
+        "name": "zenodo",
+        "platform": SourcePlatform.ZENODO,
+        "base_url": "https://zenodo.org/api",
+        "refresh_cadence_seconds": 21_600,  # 6 hours
+        "rate_limit_rps": 1.0,  # 60/min anonymous
+        "config": {"q": "type:dataset", "sort": "mostrecent"},
+    },
 ]
 
 

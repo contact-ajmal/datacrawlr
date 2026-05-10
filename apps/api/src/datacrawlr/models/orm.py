@@ -17,6 +17,7 @@ from typing import Any
 
 from pgvector.sqlalchemy import Vector
 from sqlalchemy import (
+    BigInteger,
     Boolean,
     DateTime,
     Float,
@@ -105,9 +106,12 @@ class DatasetRow(UUIDPrimaryKeyMixin, Base):
     geographic_scope: Mapped[list[str] | None] = mapped_column(ARRAY(String), nullable=True)
 
     # --- Size & shape ------------------------------------------------------
-    size_bytes: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    # ``size_bytes``, ``num_rows`` and ``downloads_count`` outgrow int32 in
+    # practice (many datasets are >2 GB; downloads can exceed 4 B over a
+    # dataset's lifetime). ``num_files`` and ``citations_count`` are small.
+    size_bytes: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
     num_files: Mapped[int | None] = mapped_column(Integer, nullable=True)
-    num_rows: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    num_rows: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
     schema: Mapped[list[dict[str, Any]] | None] = mapped_column(JSONB, nullable=True)
 
     # --- Temporal (source-reported, not row audit) -------------------------
@@ -142,7 +146,7 @@ class DatasetRow(UUIDPrimaryKeyMixin, Base):
     citations_count: Mapped[int] = mapped_column(
         Integer, nullable=False, default=0, server_default="0"
     )
-    downloads_count: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    downloads_count: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
     embedding: Mapped[list[float] | None] = mapped_column(Vector(EMBEDDING_DIM), nullable=True)
 
     # --- AI enrichment (computed) ------------------------------------------

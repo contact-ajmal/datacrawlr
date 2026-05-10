@@ -6,7 +6,7 @@ new connectors to the import block below alongside their module file.
 """
 
 # Eager imports register concrete connectors via __init_subclass__.
-from datacrawlr.connectors import huggingface, openml  # noqa: F401
+from datacrawlr.connectors import huggingface, openml, zenodo  # noqa: F401
 from datacrawlr.connectors.base import (
     BaseConnector,
     ConnectorContext,
