@@ -235,7 +235,8 @@ def test_adapter_handles_gated_and_apache_license() -> None:
     raw = _raw_for(HF_BATCH_PAGE_1[1])
     dataset = adapt(raw)
     assert dataset.access_type == AccessType.GATED.value
-    assert dataset.license == "apache-2.0"
+    # normalize_license canonicalises the SPDX-ish identifier.
+    assert dataset.license == "Apache-2.0"
     assert dataset.license_type == LicenseType.PERMISSIVE.value
     assert dataset.modality == Modality.AUDIO
     assert MLTask.ASR in dataset.ml_task

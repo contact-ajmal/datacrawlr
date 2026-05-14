@@ -23,6 +23,7 @@ app = Celery(
         "datacrawlr.tasks.enrich",
         "datacrawlr.tasks.index",
     ],
+    # Routing tasks to a queue is overkill for Phase 5; one default queue.
 )
 
 app.conf.update(

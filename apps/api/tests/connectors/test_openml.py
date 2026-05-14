@@ -6,7 +6,6 @@ import uuid
 from typing import Any
 
 import httpx
-import pytest
 
 from datacrawlr.compliance.rate_limit import RateLimiter
 from datacrawlr.connectors.base import ConnectorContext, RawDataset
@@ -197,7 +196,8 @@ def test_adapter_basic_field_mapping() -> None:
     assert dataset.slug == "openml-1"
     assert dataset.source_platform == SourcePlatform.OPENML.value
     assert "Alice" in [c.name for c in dataset.creators]
-    assert dataset.license == "cc-by"
+    # normalize_license maps the raw "cc-by" onto the canonical 4.0 identifier.
+    assert dataset.license == "CC-BY-4.0"
     assert dataset.license_type == LicenseType.PERMISSIVE.value
     assert dataset.file_formats == ["ARFF"]
     assert dataset.benchmark_available is True
@@ -205,5 +205,5 @@ def test_adapter_basic_field_mapping() -> None:
     assert dataset.tags == ["benchmark", "uci"]
     assert dataset.created_at is not None
     assert dataset.updated_at is not None
-    # 6 of 7 completeness signals (citation is missing in the fixture).
-    assert pytest.approx(dataset.metadata_quality_score, abs=0.5) == round(100.0 * 6 / 7, 2)
+    # metadata_quality_score is computed by the pipeline (not the adapter)
+    # — covered by tests/normalization/test_pipeline.py.

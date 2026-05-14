@@ -1,10 +1,4 @@
-"""OpenML → canonical Dataset adapter.
-
-OpenML pulls cleanly into the canonical schema because every dataset is
-tabular (modality is fixed) and the API gives us column-level types up
-front. ML task type is inferred from the ``default_target_attribute``
-plus the type of that target column in the features list.
-"""
+"""OpenML → canonical Dataset adapter."""
 
 from __future__ import annotations
 
@@ -16,32 +10,20 @@ from datacrawlr.connectors.base import RawDataset
 from datacrawlr.models.dataset import Creator, Dataset, SchemaField
 from datacrawlr.models.enums import (
     AccessType,
-    LicenseType,
     MLTask,
     Modality,
     SourcePlatform,
 )
-from datacrawlr.normalization.adapters._registry import register_adapter
+from datacrawlr.normalization.adapters.base import BaseAdapter
+from datacrawlr.normalization.license_map import normalize_license
+from datacrawlr.normalization.validators import (
+    MAX_DESCRIPTION_LENGTH,
+    MAX_LONG_DESCRIPTION_LENGTH,
+    MAX_NAME_LENGTH,
+)
+from datacrawlr.utils.logger import get_logger
 
-# Match the OpenML licence vocabulary onto our normalized buckets. OpenML
-# uses British "licence" spelling and a small handful of values.
-_LICENCE_TYPE: dict[str, LicenseType] = {
-    "public": LicenseType.PUBLIC_DOMAIN,
-    "public domain": LicenseType.PUBLIC_DOMAIN,
-    "cc0": LicenseType.PUBLIC_DOMAIN,
-    "cc-by": LicenseType.PERMISSIVE,
-    "cc-by-4.0": LicenseType.PERMISSIVE,
-    "cc-by-sa": LicenseType.COPYLEFT,
-    "cc-by-sa-4.0": LicenseType.COPYLEFT,
-    "cc-by-nc": LicenseType.NON_COMMERCIAL,
-    "cc-by-nc-sa": LicenseType.NON_COMMERCIAL,
-    "mit": LicenseType.PERMISSIVE,
-    "apache-2.0": LicenseType.PERMISSIVE,
-    "bsd": LicenseType.PERMISSIVE,
-    "gpl": LicenseType.COPYLEFT,
-    "lgpl": LicenseType.COPYLEFT,
-    "unknown": LicenseType.UNKNOWN,
-}
+log = get_logger(__name__)
 
 _NUMERIC_TYPES = frozenset({"numeric", "real", "integer", "ratio"})
 _CATEGORICAL_TYPES = frozenset({"nominal", "categorical", "string"})
@@ -49,73 +31,80 @@ _CATEGORICAL_TYPES = frozenset({"nominal", "categorical", "string"})
 _CREATOR_SPLIT_RE = re.compile(r"[,;]| and ")
 
 
-def adapt(raw: RawDataset) -> Dataset:
-    payload = raw.payload
-    description = payload.get("data_set_description") or {}
-    features = payload.get("features") or []
-    did = str(payload.get("did") or description.get("id") or raw.source_native_id)
+class OpenMLAdapter(BaseAdapter):
+    """Map OpenML payloads onto the canonical Dataset."""
 
-    name = (description.get("name") or "").strip() or f"openml-{did}"
-    long_description = description.get("description") or None
-    description_one_line = long_description.splitlines()[0][:280] if long_description else name
+    source_platform = SourcePlatform.OPENML
 
-    creators = _parse_creators(description.get("creator"))
-    tags = _coerce_list(description.get("tag"))
-    file_formats = _coerce_list(description.get("format"))
-    licence = _coerce_str(description.get("licence"))
-    citation = _coerce_str(description.get("citation"))
-    download_url = _coerce_str(description.get("url"))
+    def adapt(self, raw: RawDataset) -> Dataset:
+        payload = raw.payload
+        description = payload.get("data_set_description") or {}
+        features = payload.get("features") or []
+        did = str(payload.get("did") or description.get("id") or raw.source_native_id)
 
-    schema = [_feature_to_schema_field(f) for f in features]
-    target_field = description.get("default_target_attribute")
-    ml_tasks = _infer_ml_tasks(features, target_field)
+        name = _cap((description.get("name") or "").strip() or f"openml-{did}", MAX_NAME_LENGTH)
+        long_description_raw = description.get("description") or None
+        long_description = _cap(long_description_raw, MAX_LONG_DESCRIPTION_LENGTH)
+        description_one_line = _cap(
+            long_description.splitlines()[0] if long_description else name,
+            MAX_DESCRIPTION_LENGTH,
+        )
 
-    num_rows = _coerce_int(description.get("NumberOfInstances"))
-    num_features = _coerce_int(description.get("NumberOfFeatures"))
+        creators = _parse_creators(description.get("creator"))
+        tags = _coerce_list(description.get("tag"))
+        file_formats = _coerce_list(description.get("format"))
+        canonical_license, license_type = normalize_license(_coerce_str(description.get("licence")))
+        citation = _coerce_str(description.get("citation"))
+        download_url = _coerce_str(description.get("url"))
 
-    indexed_at = datetime.now(UTC)
-    created_at = _parse_iso(description.get("upload_date"))
-    updated_at = _parse_iso(description.get("processing_date")) or created_at
+        schema = [_feature_to_schema_field(f) for f in features]
+        target_field = description.get("default_target_attribute")
+        ml_tasks = _infer_ml_tasks(features, target_field)
 
-    data: dict[str, Any] = {
-        "dataset_id": f"openml-{did}",
-        "slug": f"openml-{did}",
-        "name": name,
-        "description": description_one_line,
-        "long_description": long_description,
-        "source_platform": SourcePlatform.OPENML.value,
-        "source_url": f"https://www.openml.org/d/{did}",
-        "source_native_id": did,
-        "download_url": download_url,
-        "license": licence,
-        "license_type": _normalize_license_type(licence),
-        "access_type": AccessType.PUBLIC,
-        "citation": citation,
-        "creators": creators,
-        "tags": tags,
-        "modality": Modality.TABULAR,
-        "ml_task": ml_tasks,
-        "file_formats": file_formats,
-        "schema": schema,
-        "num_rows": num_rows,
-        "num_files": 1,
-        "created_at": created_at,
-        "updated_at": updated_at,
-        "indexed_at": indexed_at,
-        "last_seen_at": indexed_at,
-        "api_available": True,
-        "benchmark_available": True,  # OpenML datasets are inherently benchmarks
-        "metadata_quality_score": _compute_quality(description, features),
-        "freshness_score": _compute_freshness(updated_at, indexed_at),
-        "popularity_score": 50.0,  # OpenML doesn't publish download counts in /data
-    }
-    # ``num_features`` is informational only — not in the canonical schema —
-    # but we drop it onto the ``ai_insights`` placeholder so it round-trips
-    # for downstream consumers without modifying the model.
-    if num_features is not None:
-        data["ai_insights"] = [f"{num_features} features (OpenML reported)."]
+        num_rows = _coerce_int(description.get("NumberOfInstances"))
+        num_features = _coerce_int(description.get("NumberOfFeatures"))
 
-    return Dataset.model_validate(data)
+        indexed_at = datetime.now(UTC)
+        created_at = _parse_iso(description.get("upload_date"))
+        updated_at = _parse_iso(description.get("processing_date")) or created_at
+
+        data: dict[str, Any] = {
+            "dataset_id": f"openml-{did}",
+            "slug": f"openml-{did}",
+            "name": name,
+            "description": description_one_line,
+            "long_description": long_description,
+            "source_platform": SourcePlatform.OPENML.value,
+            "source_url": f"https://www.openml.org/d/{did}",
+            "source_native_id": did,
+            "download_url": download_url,
+            "license": canonical_license,
+            "license_type": license_type,
+            "access_type": AccessType.PUBLIC,
+            "citation": citation,
+            "creators": creators,
+            "tags": tags,
+            "modality": Modality.TABULAR,
+            "ml_task": ml_tasks,
+            "file_formats": file_formats,
+            "schema": schema,
+            "num_rows": num_rows,
+            "num_files": 1,
+            "created_at": created_at,
+            "updated_at": updated_at,
+            "indexed_at": indexed_at,
+            "last_seen_at": indexed_at,
+            "api_available": True,
+            "benchmark_available": True,
+            # metadata_quality_score is overwritten by the pipeline.
+            "metadata_quality_score": 0.0,
+            "freshness_score": _compute_freshness(updated_at, indexed_at),
+            "popularity_score": 50.0,
+        }
+        if num_features is not None:
+            data["ai_insights"] = [f"{num_features} features (OpenML reported)."]
+
+        return Dataset.model_validate(data)
 
 
 # --------------------------------------------------------------------------
@@ -158,6 +147,12 @@ def _coerce_int(value: object) -> int | None:
         return None
 
 
+def _cap(value: str | None, limit: int) -> str | None:
+    if value is None:
+        return None
+    return value if len(value) <= limit else value[: limit - 1] + "…"
+
+
 def _feature_to_schema_field(feature: dict[str, Any]) -> SchemaField:
     return SchemaField(
         name=str(feature.get("name") or feature.get("index") or "unknown"),
@@ -187,17 +182,9 @@ def _infer_ml_tasks(features: list[dict[str, Any]], target: object) -> list[MLTa
     return []
 
 
-def _normalize_license_type(value: str | None) -> LicenseType | None:
-    if value is None:
-        return None
-    key = value.lower().strip()
-    return _LICENCE_TYPE.get(key)
-
-
 def _parse_iso(value: object) -> datetime | None:
     if not isinstance(value, str) or not value:
         return None
-    # OpenML uses ``YYYY-MM-DD HH:MM:SS`` (space, not T).
     candidates = (value, value.replace(" ", "T"))
     for candidate in candidates:
         try:
@@ -210,19 +197,6 @@ def _parse_iso(value: object) -> datetime | None:
     return None
 
 
-def _compute_quality(description: dict[str, Any], features: list[dict[str, Any]]) -> float:
-    signals = [
-        bool(description.get("description")),
-        bool(description.get("creator")),
-        bool(description.get("licence")),
-        bool(description.get("tag")),
-        bool(description.get("citation")),
-        bool(features),
-        bool(description.get("default_target_attribute")),
-    ]
-    return round(100.0 * sum(signals) / len(signals), 2)
-
-
 def _compute_freshness(updated_at: datetime | None, indexed_at: datetime) -> float:
     if updated_at is None:
         return 50.0
@@ -230,8 +204,5 @@ def _compute_freshness(updated_at: datetime | None, indexed_at: datetime) -> flo
     return round(max(0.0, 100.0 * (1 - min(delta_days, 365.0) / 365.0)), 2)
 
 
-# --------------------------------------------------------------------------
-# Registration
-# --------------------------------------------------------------------------
-
-register_adapter(SourcePlatform.OPENML, adapt)
+# Back-compat alias.
+adapt = OpenMLAdapter().adapt

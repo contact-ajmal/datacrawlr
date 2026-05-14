@@ -205,7 +205,8 @@ def test_adapter_basic_fields() -> None:
     assert dataset.slug == "zenodo-101"
     assert dataset.source_platform == SourcePlatform.ZENODO.value
     assert dataset.access_type == AccessType.PUBLIC.value
-    assert dataset.license == "cc-by-4.0"
+    # normalize_license canonicalises the raw "cc-by-4.0" identifier.
+    assert dataset.license == "CC-BY-4.0"
     assert dataset.license_type == LicenseType.PERMISSIVE.value
     assert dataset.api_available is True
     assert "biodiversity" in dataset.domain

@@ -1,13 +1,9 @@
 """Normalize a raw connector payload and persist the canonical Dataset.
 
-The orchestrator hands us a JSON-serialized ``RawDataset`` and the
-``source_platform`` it came from. We:
-
-    1. Validate the dict back into a ``RawDataset``.
-    2. Dispatch to the registered adapter for that platform.
-    3. Upsert the canonical Dataset via ``DatasetRepository.upsert_by_source``.
-    4. Enqueue ``search.index_dataset`` so the new/updated row lands in
-       OpenSearch on its own time.
+Now driven by :class:`~datacrawlr.normalization.pipeline.NormalizationPipeline`
+so validation issues + quality scores are computed every pass. On success
+we upsert the canonical row, enqueue indexing and enrichment, and return
+a summary keyed by status.
 
 If no adapter is registered yet (Phase 1-3 sources, or anything we
 haven't taught the system about), we log + skip rather than fail the
@@ -17,13 +13,12 @@ upstream crawl.
 from __future__ import annotations
 
 import asyncio
-import uuid
 from typing import Any
 
 from datacrawlr.connectors.base import RawDataset
 from datacrawlr.db.repositories.dataset import DatasetRepository
 from datacrawlr.db.session import get_sessionmaker
-from datacrawlr.normalization.adapters import dispatch
+from datacrawlr.normalization.pipeline import NormalizationPipeline
 from datacrawlr.tasks._lifecycle import task_lifecycle
 from datacrawlr.tasks.celery_app import app
 from datacrawlr.utils.logger import get_logger
@@ -33,8 +28,6 @@ log = get_logger(__name__)
 
 @app.task(name="normalize.dataset")  # type: ignore[untyped-decorator]
 def normalize_dataset_task(raw_payload: dict[str, Any], source_platform: str) -> dict[str, Any]:
-    """Normalize + upsert + queue index. Lazy-imports the index task to
-    sidestep the index module's eager OpenSearch client construction."""
     return asyncio.run(_normalize_async(raw_payload, source_platform))
 
 
@@ -51,20 +44,35 @@ async def _normalize_inner(
     source_platform: str,
 ) -> dict[str, Any]:
     raw = RawDataset.model_validate(raw_payload)
-    canonical = dispatch(raw)
-    if canonical is None:
-        log.info(
-            "normalize_skipped_no_adapter",
+    pipeline = NormalizationPipeline()
+    result = await pipeline.normalize(raw)
+
+    # Surface non-error validation issues so dashboards can flag them.
+    for issue in result.issues:
+        if issue.severity == "warning":
+            log.warning(
+                "normalize_issue",
+                source_platform=source_platform,
+                source_native_id=raw.source_native_id,
+                field=issue.field,
+                message=issue.message,
+            )
+
+    if not result.success or result.dataset is None:
+        log.warning(
+            "normalize_failed",
             source_platform=source_platform,
             source_native_id=raw.source_native_id,
+            errors=[i.model_dump() for i in result.issues if i.severity == "error"],
         )
         return {
             "status": "skipped",
-            "reason": "no adapter registered",
             "source_native_id": raw.source_native_id,
             "source_platform": source_platform,
+            "issues": [i.model_dump() for i in result.issues],
         }
 
+    canonical = result.dataset
     sm = get_sessionmaker()
     repo = DatasetRepository()
     async with sm() as session:
@@ -72,13 +80,13 @@ async def _normalize_inner(
         await session.commit()
         dataset_id = row.id
 
-    # Enqueue indexing as a fire-and-forget task. Lazy-imported because
-    # ``datacrawlr.tasks.index`` constructs an OpenSearch client at import
-    # time when the worker module loads — keeping the indexer task module
-    # cold until needed avoids hard-failing crawls when OS is briefly down.
+    # Lazy imports: keep the worker import graph small until each task
+    # actually runs.
+    from datacrawlr.tasks.enrich import enrich_dataset_task
     from datacrawlr.tasks.index import index_dataset_task
 
     index_dataset_task.delay(str(dataset_id))
+    enrich_dataset_task.delay(str(dataset_id))
 
     log.info(
         "normalize_done",
@@ -87,6 +95,8 @@ async def _normalize_inner(
         slug=canonical.slug,
         dataset_id=str(dataset_id),
         was_created=was_created,
+        quality=canonical.metadata_quality_score,
+        warnings=sum(1 for i in result.issues if i.severity == "warning"),
     )
     return {
         "status": "created" if was_created else "updated",
@@ -94,9 +104,9 @@ async def _normalize_inner(
         "dataset_id": str(dataset_id),
         "source_native_id": raw.source_native_id,
         "source_platform": source_platform,
+        "quality": canonical.metadata_quality_score,
+        "warnings": [i.model_dump() for i in result.issues if i.severity == "warning"],
     }
 
 
-# Imported but currently unused outside type hints — keep here so callers
-# can reach the UUID type without re-importing.
-__all__ = ["normalize_dataset_task", "uuid"]
+__all__ = ["normalize_dataset_task"]

@@ -1,22 +1,9 @@
-"""Zenodo → canonical Dataset adapter.
-
-Zenodo metadata is rich and reasonably consistent, but a few transforms
-are needed:
-
-    - ``description`` is HTML; we strip tags + decode entities so the
-      stored ``long_description`` is plain text suitable for OpenSearch
-      tokenization. Loss-of-formatting is fine for indexing.
-    - ``related_identifiers`` get partitioned: ``isDerivedFrom`` /
-      ``isVersionOf`` go into ``derived_from``; everything else goes into
-      ``related_to``.
-    - Modality is heuristic from the file extensions of attached files
-      (Zenodo doesn't surface a modality concept). Mixed buckets →
-      ``MULTIMODAL``; nothing recognized → ``OTHER``.
-"""
+"""Zenodo → canonical Dataset adapter."""
 
 from __future__ import annotations
 
 import html
+import math
 import os
 import re
 from datetime import UTC, datetime
@@ -26,11 +13,19 @@ from datacrawlr.connectors.base import RawDataset
 from datacrawlr.models.dataset import Creator, Dataset
 from datacrawlr.models.enums import (
     AccessType,
-    LicenseType,
     Modality,
     SourcePlatform,
 )
-from datacrawlr.normalization.adapters._registry import register_adapter
+from datacrawlr.normalization.adapters.base import BaseAdapter
+from datacrawlr.normalization.license_map import normalize_license
+from datacrawlr.normalization.validators import (
+    MAX_DESCRIPTION_LENGTH,
+    MAX_LONG_DESCRIPTION_LENGTH,
+    MAX_NAME_LENGTH,
+)
+from datacrawlr.utils.logger import get_logger
+
+log = get_logger(__name__)
 
 # --------------------------------------------------------------------------
 # Constants
@@ -53,26 +48,6 @@ _ACCESS_RIGHTS: dict[str, AccessType] = {
     "closed": AccessType.RESTRICTED,
 }
 
-_LICENSE_TYPE: dict[str, LicenseType] = {
-    "cc-zero": LicenseType.PUBLIC_DOMAIN,
-    "cc0-1.0": LicenseType.PUBLIC_DOMAIN,
-    "cc-by-4.0": LicenseType.PERMISSIVE,
-    "cc-by": LicenseType.PERMISSIVE,
-    "cc-by-3.0": LicenseType.PERMISSIVE,
-    "cc-by-sa-4.0": LicenseType.COPYLEFT,
-    "cc-by-sa": LicenseType.COPYLEFT,
-    "cc-by-nc-4.0": LicenseType.NON_COMMERCIAL,
-    "cc-by-nc-sa-4.0": LicenseType.NON_COMMERCIAL,
-    "cc-by-nd-4.0": LicenseType.RESTRICTIVE,
-    "mit": LicenseType.PERMISSIVE,
-    "apache-2.0": LicenseType.PERMISSIVE,
-    "bsd-3-clause": LicenseType.PERMISSIVE,
-    "gpl-3.0": LicenseType.COPYLEFT,
-    "agpl-3.0": LicenseType.COPYLEFT,
-    "other-open": LicenseType.PERMISSIVE,
-    "other-closed": LicenseType.PROPRIETARY,
-}
-
 _DERIVED_RELATIONS = frozenset({"isderivedfrom", "isversionof"})
 
 
@@ -81,79 +56,93 @@ _DERIVED_RELATIONS = frozenset({"isderivedfrom", "isversionof"})
 # --------------------------------------------------------------------------
 
 
-def adapt(raw: RawDataset) -> Dataset:
-    payload = raw.payload
-    record_id = str(payload.get("id") or raw.source_native_id)
-    metadata = payload.get("metadata") or {}
-    files = payload.get("files") or []
-    links = payload.get("links") or {}
+class ZenodoAdapter(BaseAdapter):
+    """Map Zenodo records onto the canonical Dataset."""
 
-    name = (metadata.get("title") or "").strip() or f"zenodo-{record_id}"
-    long_description = _strip_html(metadata.get("description"))
-    description_one_line = long_description.splitlines()[0][:280] if long_description else name
+    source_platform = SourcePlatform.ZENODO
 
-    creators = _parse_creators(metadata.get("creators"))
-    keywords = [str(k).strip() for k in (metadata.get("keywords") or []) if str(k).strip()]
-    communities = _coerce_community_ids(metadata.get("communities"))
-    tags = _dedup(keywords + communities)
+    def adapt(self, raw: RawDataset) -> Dataset:
+        payload = raw.payload
+        record_id = str(payload.get("id") or raw.source_native_id)
+        metadata = payload.get("metadata") or {}
+        files = payload.get("files") or []
+        links = payload.get("links") or {}
 
-    licence_id = _coerce_str(_extract_license(metadata))
+        name = _cap(
+            (metadata.get("title") or "").strip() or f"zenodo-{record_id}",
+            MAX_NAME_LENGTH,
+        )
+        long_description = _cap(
+            _strip_html(metadata.get("description")), MAX_LONG_DESCRIPTION_LENGTH
+        )
+        description_one_line = _cap(
+            (long_description.splitlines()[0] if long_description else name),
+            MAX_DESCRIPTION_LENGTH,
+        )
 
-    access_type = _ACCESS_RIGHTS.get(
-        str(metadata.get("access_right") or "").lower(),
-        AccessType.PUBLIC,
-    )
-    doi = _coerce_str(payload.get("doi") or metadata.get("doi"))
-    citation = _coerce_str(metadata.get("citation"))
+        creators = _parse_creators(metadata.get("creators"))
+        keywords = [str(k).strip() for k in (metadata.get("keywords") or []) if str(k).strip()]
+        communities = _coerce_community_ids(metadata.get("communities"))
+        tags = _dedup(keywords + communities)
 
-    derived_from, related_to = _split_related(metadata.get("related_identifiers"))
+        canonical_license, license_type = normalize_license(_coerce_str(_extract_license(metadata)))
 
-    file_formats, num_files, size_bytes = _summarize_files(files)
-    modality = _modality_from_files(files)
+        access_type = _ACCESS_RIGHTS.get(
+            str(metadata.get("access_right") or "").lower(),
+            AccessType.PUBLIC,
+        )
+        doi = _coerce_str(payload.get("doi") or metadata.get("doi"))
+        citation = _coerce_str(metadata.get("citation"))
 
-    indexed_at = datetime.now(UTC)
-    created_at = _parse_iso(metadata.get("publication_date") or payload.get("created"))
-    updated_at = _parse_iso(payload.get("updated") or metadata.get("modified")) or created_at
+        derived_from, related_to = _split_related(metadata.get("related_identifiers"))
 
-    source_url = (
-        links.get("html") or links.get("self_html") or f"https://zenodo.org/records/{record_id}"
-    )
+        file_formats, num_files, size_bytes = _summarize_files(files)
+        modality = _modality_from_files(files)
 
-    data: dict[str, Any] = {
-        "dataset_id": f"zenodo-{record_id}",
-        "slug": f"zenodo-{record_id}",
-        "name": name,
-        "description": description_one_line,
-        "long_description": long_description,
-        "source_platform": SourcePlatform.ZENODO.value,
-        "source_url": source_url,
-        "source_native_id": record_id,
-        "license": licence_id,
-        "license_type": _LICENSE_TYPE.get((licence_id or "").lower()),
-        "access_type": access_type,
-        "citation": citation,
-        "doi": doi,
-        "creators": creators,
-        "tags": tags,
-        "modality": modality,
-        "domain": communities,
-        "file_formats": file_formats,
-        "language": _coerce_languages(metadata.get("language")),
-        "size_bytes": size_bytes,
-        "num_files": num_files,
-        "created_at": created_at,
-        "updated_at": updated_at,
-        "indexed_at": indexed_at,
-        "last_seen_at": indexed_at,
-        "api_available": True,
-        "benchmark_available": False,
-        "derived_from": derived_from,
-        "related_to": related_to,
-        "metadata_quality_score": _compute_quality(metadata, files, doi),
-        "freshness_score": _compute_freshness(updated_at, indexed_at),
-        "popularity_score": _compute_popularity(payload.get("stats")),
-    }
-    return Dataset.model_validate(data)
+        indexed_at = datetime.now(UTC)
+        created_at = _parse_iso(metadata.get("publication_date") or payload.get("created"))
+        updated_at = _parse_iso(payload.get("updated") or metadata.get("modified")) or created_at
+
+        source_url = (
+            links.get("html") or links.get("self_html") or f"https://zenodo.org/records/{record_id}"
+        )
+
+        data: dict[str, Any] = {
+            "dataset_id": f"zenodo-{record_id}",
+            "slug": f"zenodo-{record_id}",
+            "name": name,
+            "description": description_one_line,
+            "long_description": long_description,
+            "source_platform": SourcePlatform.ZENODO.value,
+            "source_url": source_url,
+            "source_native_id": record_id,
+            "license": canonical_license,
+            "license_type": license_type,
+            "access_type": access_type,
+            "citation": citation,
+            "doi": doi,
+            "creators": creators,
+            "tags": tags,
+            "modality": modality,
+            "domain": communities,
+            "file_formats": file_formats,
+            "language": _coerce_languages(metadata.get("language")),
+            "size_bytes": size_bytes,
+            "num_files": num_files,
+            "created_at": created_at,
+            "updated_at": updated_at,
+            "indexed_at": indexed_at,
+            "last_seen_at": indexed_at,
+            "api_available": True,
+            "benchmark_available": False,
+            "derived_from": derived_from,
+            "related_to": related_to,
+            # metadata_quality_score is overwritten by the pipeline.
+            "metadata_quality_score": 0.0,
+            "freshness_score": _compute_freshness(updated_at, indexed_at),
+            "popularity_score": _compute_popularity(payload.get("stats")),
+        }
+        return Dataset.model_validate(data)
 
 
 # --------------------------------------------------------------------------
@@ -216,7 +205,6 @@ def _coerce_str(value: object) -> str | None:
     if value is None:
         return None
     if isinstance(value, dict):
-        # Some records express license as {"id": "cc-by-4.0"} or similar.
         ident = value.get("id") or value.get("identifier")
         return str(ident).strip() if ident else None
     s = str(value).strip()
@@ -233,7 +221,6 @@ def _extract_license(metadata: dict[str, Any]) -> str | None:
 
 
 def _split_related(values: object) -> tuple[list[str], list[str]]:
-    """Partition Zenodo's related_identifiers into derived_from / related_to."""
     if not isinstance(values, list):
         return [], []
     derived: list[str] = []
@@ -313,21 +300,6 @@ def _modality_from_files(files: list[dict[str, Any]]) -> Modality:
     return Modality.OTHER
 
 
-def _compute_quality(
-    metadata: dict[str, Any], files: list[dict[str, Any]], doi: str | None
-) -> float:
-    signals = [
-        bool(metadata.get("description")),
-        bool(metadata.get("creators")),
-        bool(metadata.get("license")),
-        bool(metadata.get("keywords")),
-        bool(metadata.get("publication_date")),
-        bool(doi),
-        bool(files),
-    ]
-    return round(100.0 * sum(signals) / len(signals), 2)
-
-
 def _compute_freshness(updated_at: datetime | None, indexed_at: datetime) -> float:
     if updated_at is None:
         return 50.0
@@ -343,8 +315,6 @@ def _compute_popularity(stats: object) -> float:
     score = downloads * 5 + views
     if score <= 0:
         return 50.0
-    import math
-
     return min(100.0, round(math.log10(score + 1) * 18.0, 2))
 
 
@@ -354,7 +324,6 @@ def _parse_iso(value: object) -> datetime | None:
     try:
         parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
     except ValueError:
-        # Zenodo publication_date is often "YYYY-MM-DD"; bare dates parse fine.
         try:
             parsed = datetime.fromisoformat(f"{value}T00:00:00+00:00")
         except ValueError:
@@ -362,6 +331,12 @@ def _parse_iso(value: object) -> datetime | None:
     if parsed.tzinfo is None:
         parsed = parsed.replace(tzinfo=UTC)
     return parsed
+
+
+def _cap(value: str | None, limit: int) -> str | None:
+    if value is None:
+        return None
+    return value if len(value) <= limit else value[: limit - 1] + "…"
 
 
 def _dedup(items: list[str]) -> list[str]:
@@ -374,8 +349,5 @@ def _dedup(items: list[str]) -> list[str]:
     return out
 
 
-# --------------------------------------------------------------------------
-# Registration
-# --------------------------------------------------------------------------
-
-register_adapter(SourcePlatform.ZENODO, adapt)
+# Back-compat alias.
+adapt = ZenodoAdapter().adapt

@@ -1,18 +1,4 @@
-"""HuggingFace → canonical Dataset adapter.
-
-Field mapping (best-effort; missing fields fall back to sensible defaults):
-
-    raw.payload.id            → name + organization
-    raw.payload.description   → description
-    raw.payload.cardData.lic… → license + LicenseType (best guess)
-    raw.payload.tags          → tags + modality + ml_task + language
-    raw.payload.downloads     → downloads_count
-    raw.payload.likes         → popularity_score (log-scaled)
-    raw.payload.lastModified  → updated_at
-    raw.payload.createdAt     → created_at
-    raw.payload.citation      → citation
-    raw.payload.paperswithcode_id → benchmark_available
-"""
+"""HuggingFace → canonical Dataset adapter."""
 
 from __future__ import annotations
 
@@ -24,12 +10,20 @@ from datacrawlr.connectors.base import RawDataset
 from datacrawlr.models.dataset import Creator, Dataset
 from datacrawlr.models.enums import (
     AccessType,
-    LicenseType,
     MLTask,
     Modality,
     SourcePlatform,
 )
-from datacrawlr.normalization.adapters._registry import register_adapter
+from datacrawlr.normalization.adapters.base import BaseAdapter
+from datacrawlr.normalization.license_map import normalize_license
+from datacrawlr.normalization.validators import (
+    MAX_DESCRIPTION_LENGTH,
+    MAX_LONG_DESCRIPTION_LENGTH,
+    MAX_NAME_LENGTH,
+)
+from datacrawlr.utils.logger import get_logger
+
+log = get_logger(__name__)
 
 # --------------------------------------------------------------------------
 # Tag → enum heuristics
@@ -90,119 +84,104 @@ _TASK_MODALITY_OVERRIDES: dict[str, Modality] = {
     "reinforcement-learning": Modality.OTHER,
 }
 
-# A coarse map from raw HF license strings to our normalized LicenseType.
-_LICENSE_TYPE_MAP: dict[str, LicenseType] = {
-    "apache-2.0": LicenseType.PERMISSIVE,
-    "mit": LicenseType.PERMISSIVE,
-    "bsd": LicenseType.PERMISSIVE,
-    "bsd-2-clause": LicenseType.PERMISSIVE,
-    "bsd-3-clause": LicenseType.PERMISSIVE,
-    "isc": LicenseType.PERMISSIVE,
-    "cc-by-4.0": LicenseType.PERMISSIVE,
-    "cc-by-3.0": LicenseType.PERMISSIVE,
-    "cc-by-sa-4.0": LicenseType.COPYLEFT,
-    "cc-by-sa-3.0": LicenseType.COPYLEFT,
-    "gpl-2.0": LicenseType.COPYLEFT,
-    "gpl-3.0": LicenseType.COPYLEFT,
-    "agpl-3.0": LicenseType.COPYLEFT,
-    "lgpl-2.1": LicenseType.COPYLEFT,
-    "lgpl-3.0": LicenseType.COPYLEFT,
-    "mpl-2.0": LicenseType.COPYLEFT,
-    "cc-by-nc-4.0": LicenseType.NON_COMMERCIAL,
-    "cc-by-nc-sa-4.0": LicenseType.NON_COMMERCIAL,
-    "cc-by-nc-nd-4.0": LicenseType.NON_COMMERCIAL,
-    "cc-by-nd-4.0": LicenseType.RESTRICTIVE,
-    "cc0-1.0": LicenseType.PUBLIC_DOMAIN,
-    "pddl": LicenseType.PUBLIC_DOMAIN,
-    "openrail": LicenseType.RESTRICTIVE,
-    "openrail++": LicenseType.RESTRICTIVE,
-    "creativeml-openrail-m": LicenseType.RESTRICTIVE,
-    "other": LicenseType.UNKNOWN,
-    "unknown": LicenseType.UNKNOWN,
-    "proprietary": LicenseType.PROPRIETARY,
-}
+
+# --------------------------------------------------------------------------
+# Adapter
+# --------------------------------------------------------------------------
 
 
-def adapt(raw: RawDataset) -> Dataset:
-    payload = raw.payload
-    repo_id: str = payload.get("id") or raw.source_native_id
+class HuggingFaceAdapter(BaseAdapter):
+    """Map HuggingFace Hub payloads onto the canonical Dataset."""
 
-    # Name + organization come from the "{org}/{name}" or "{name}" id format.
-    org, _, short_name = repo_id.partition("/")
-    if not short_name:
-        org, short_name = "", org
+    source_platform = SourcePlatform.HUGGINGFACE
 
-    tags = [t for t in payload.get("tags", []) if isinstance(t, str)]
-    plain_tags, languages, ml_tasks, modality, license_from_tags = _parse_tags(tags)
+    def adapt(self, raw: RawDataset) -> Dataset:
+        payload = raw.payload
+        repo_id: str = payload.get("id") or raw.source_native_id
+        if not repo_id:
+            log.warning("hf_adapter_missing_id", source_native_id=raw.source_native_id)
+            repo_id = raw.source_native_id
 
-    card = payload.get("cardData") or {}
-    raw_license = (
-        _coerce_license(card.get("license"))
-        or _coerce_license(payload.get("license"))
-        or license_from_tags
-    )
+        # Name + organization come from "{org}/{name}" or "{name}".
+        org, _, short_name = repo_id.partition("/")
+        if not short_name:
+            org, short_name = "", org
 
-    description = (payload.get("description") or "").strip() or repo_id
-    description_one_line = description.splitlines()[0][:280] if description else repo_id
+        tags = [t for t in payload.get("tags", []) if isinstance(t, str)]
+        plain_tags, languages, ml_tasks, modality, license_from_tags = _parse_tags(tags)
 
-    long_description = card.get("description") if isinstance(card.get("description"), str) else None
-    if not long_description and isinstance(payload.get("description"), str):
-        long_description = payload["description"]
+        card = payload.get("cardData") or {}
+        raw_license = (
+            _coerce_license(card.get("license"))
+            or _coerce_license(payload.get("license"))
+            or license_from_tags
+        )
+        canonical_license, license_type = normalize_license(raw_license)
 
-    creators: list[Creator] = []
-    author = payload.get("author") or org
-    if author:
-        creators.append(Creator(name=str(author)))
+        description_raw = (payload.get("description") or "").strip() or repo_id
+        description_one_line = _cap(description_raw.splitlines()[0], MAX_DESCRIPTION_LENGTH)
 
-    indexed_at = datetime.now(UTC)
-    likes = int(payload.get("likes") or 0)
-    downloads = int(payload.get("downloads") or 0)
-    citations_count = 1 if payload.get("paperswithcode_id") else 0
+        long_description_raw: str | None = None
+        if isinstance(card.get("description"), str):
+            long_description_raw = card["description"]
+        elif isinstance(payload.get("description"), str):
+            long_description_raw = payload["description"]
+        long_description = _cap(long_description_raw, MAX_LONG_DESCRIPTION_LENGTH)
 
-    data: dict[str, Any] = {
-        "dataset_id": f"hf-{repo_id.replace('/', '-').lower()}",
-        "slug": f"hf-{repo_id.replace('/', '-').lower()}",
-        "name": repo_id,
-        "description": description_one_line,
-        "long_description": long_description,
-        "source_platform": SourcePlatform.HUGGINGFACE.value,
-        "source_url": f"https://huggingface.co/datasets/{repo_id}",
-        "source_native_id": repo_id,
-        "license": raw_license,
-        "license_type": _normalize_license_type(raw_license),
-        "access_type": AccessType.GATED if payload.get("gated") else AccessType.PUBLIC,
-        "citation": payload.get("citation") or card.get("citation"),
-        "doi": _extract_doi(payload, card),
-        "creators": creators,
-        "organization": org or None,
-        "tags": plain_tags,
-        "modality": modality,
-        "ml_task": ml_tasks,
-        "language": languages,
-        "created_at": _parse_iso(payload.get("createdAt")),
-        "updated_at": _parse_iso(payload.get("lastModified")),
-        "indexed_at": indexed_at,
-        "last_seen_at": indexed_at,
-        "api_available": True,
-        "benchmark_available": bool(payload.get("paperswithcode_id")),
-        "downloads_count": downloads or None,
-        "popularity_score": _compute_popularity(likes=likes, downloads=downloads),
-        "metadata_quality_score": _compute_quality(payload, card),
-        "freshness_score": _compute_freshness(payload.get("lastModified"), indexed_at),
-        "citations_count": citations_count,
-    }
-    return Dataset.model_validate(data)
+        creators: list[Creator] = []
+        author = payload.get("author") or org
+        if author:
+            creators.append(Creator(name=str(author)))
+
+        indexed_at = datetime.now(UTC)
+        likes = int(payload.get("likes") or 0)
+        downloads = int(payload.get("downloads") or 0)
+        citations_count = 1 if payload.get("paperswithcode_id") else 0
+
+        data: dict[str, Any] = {
+            "dataset_id": f"hf-{repo_id.replace('/', '-').lower()}",
+            "slug": f"hf-{repo_id.replace('/', '-').lower()}",
+            "name": _cap(repo_id, MAX_NAME_LENGTH),
+            "description": description_one_line,
+            "long_description": long_description,
+            "source_platform": SourcePlatform.HUGGINGFACE.value,
+            "source_url": f"https://huggingface.co/datasets/{repo_id}",
+            "source_native_id": repo_id,
+            "license": canonical_license,
+            "license_type": license_type,
+            "access_type": AccessType.GATED if payload.get("gated") else AccessType.PUBLIC,
+            "citation": payload.get("citation") or card.get("citation"),
+            "doi": _extract_doi(payload, card),
+            "creators": creators,
+            "organization": org or None,
+            "tags": plain_tags,
+            "modality": modality,
+            "ml_task": ml_tasks,
+            "language": languages,
+            "created_at": _parse_iso(payload.get("createdAt")),
+            "updated_at": _parse_iso(payload.get("lastModified")),
+            "indexed_at": indexed_at,
+            "last_seen_at": indexed_at,
+            "api_available": True,
+            "benchmark_available": bool(payload.get("paperswithcode_id")),
+            "downloads_count": downloads or None,
+            "popularity_score": _compute_popularity(likes=likes, downloads=downloads),
+            # metadata_quality_score is overwritten by the pipeline post-validate.
+            "metadata_quality_score": 0.0,
+            "freshness_score": _compute_freshness(payload.get("lastModified"), indexed_at),
+            "citations_count": citations_count,
+        }
+        return Dataset.model_validate(data)
 
 
 # --------------------------------------------------------------------------
-# Tag parsing
+# Tag parsing helpers
 # --------------------------------------------------------------------------
 
 
 def _parse_tags(
     tags: list[str],
 ) -> tuple[list[str], list[str], list[MLTask], Modality, str | None]:
-    """Split HF's flat tag list into structured fields."""
     plain: list[str] = []
     languages: list[str] = []
     ml_tasks: list[MLTask] = []
@@ -271,18 +250,17 @@ def _coerce_license(value: object) -> str | None:
     return None
 
 
-def _normalize_license_type(value: str | None) -> LicenseType | None:
-    if value is None:
-        return None
-    key = value.lower().strip()
-    return _LICENSE_TYPE_MAP.get(key)
-
-
 def _extract_doi(payload: dict[str, Any], card: dict[str, Any]) -> str | None:
     doi = payload.get("doi") or card.get("doi")
     if isinstance(doi, str) and doi.strip():
         return doi.strip()
     return None
+
+
+def _cap(value: str | None, limit: int) -> str | None:
+    if value is None:
+        return None
+    return value if len(value) <= limit else value[: limit - 1] + "…"
 
 
 def _compute_popularity(*, likes: int, downloads: int) -> float:
@@ -292,21 +270,7 @@ def _compute_popularity(*, likes: int, downloads: int) -> float:
     return min(100.0, math.log10(score + 1) * 18.0)
 
 
-def _compute_quality(payload: dict[str, Any], card: dict[str, Any]) -> float:
-    """Coarse completeness signal — Phase 6 enrichment computes the real one."""
-    signals = [
-        bool(payload.get("description")),
-        bool(card),
-        bool(card.get("license") or payload.get("license")),
-        bool(payload.get("tags")),
-        bool(payload.get("citation") or card.get("citation")),
-        bool(card.get("dataset_info")),
-    ]
-    return round(100.0 * sum(signals) / len(signals), 2)
-
-
 def _compute_freshness(last_modified: object, indexed_at: datetime) -> float:
-    """1.0 if updated today, decays linearly over 365 days."""
     parsed = _parse_iso(last_modified)
     if parsed is None:
         return 50.0
@@ -333,8 +297,5 @@ def _dedup(items: list[str]) -> list[str]:
     return out
 
 
-# --------------------------------------------------------------------------
-# Registration
-# --------------------------------------------------------------------------
-
-register_adapter(SourcePlatform.HUGGINGFACE, adapt)
+# Back-compat: existing tests + the registry import this name.
+adapt = HuggingFaceAdapter().adapt
