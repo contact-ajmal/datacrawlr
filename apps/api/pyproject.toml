@@ -31,6 +31,7 @@ dependencies = [
     "typer",
     "aiofiles",
     "protego",
+    "rapidfuzz",
 ]
 
 [project.optional-dependencies]

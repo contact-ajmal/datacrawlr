@@ -28,6 +28,7 @@ from sqlalchemy import (
     Text,
     UniqueConstraint,
     Uuid,
+    func,
 )
 from sqlalchemy import (
     Enum as SAEnum,
@@ -179,6 +180,60 @@ class DatasetRow(UUIDPrimaryKeyMixin, Base):
         return str(self.id)
 
 
+class DatasetSourceLink(UUIDPrimaryKeyMixin, Base):
+    """One row per (canonical-dataset, upstream-source) association.
+
+    The denormalized ``source_platform`` / ``source_native_id`` / ``source_url``
+    columns on :class:`DatasetRow` mirror the *primary* link's values for
+    query speed; this table is the source of truth for *all* sources a
+    dataset is known at.
+
+    Invariants:
+        - ``(source_platform, source_native_id)`` is globally unique — a
+          given upstream record always resolves to exactly one canonical
+          dataset.
+        - At most one row per ``dataset_id`` has ``is_primary = TRUE``;
+          enforced by a partial unique index in the migration.
+
+    ``merged_from`` captures provenance for re-deduplication: when a
+    dedup pass re-targets a link from one canonical dataset to another,
+    we record the prior ``dataset_id`` here so the audit trail survives.
+    """
+
+    __tablename__ = "dataset_source_links"
+
+    dataset_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("datasets.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    source_platform: Mapped[str] = mapped_column(String(64), nullable=False)
+    source_native_id: Mapped[str] = mapped_column(String(512), nullable=False)
+    source_url: Mapped[str] = mapped_column(Text, nullable=False)
+    is_primary: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default="false"
+    )
+    discovered_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        server_default=func.now(),
+        nullable=False,
+    )
+    merged_from: Mapped[uuid.UUID | None] = mapped_column(
+        Uuid(as_uuid=True),
+        nullable=True,
+    )
+
+    __table_args__ = (
+        UniqueConstraint(
+            "source_platform",
+            "source_native_id",
+            name="uq_dataset_source_link_native",
+        ),
+        Index("ix_dataset_source_links_dataset_id", "dataset_id"),
+        Index("ix_dataset_source_links_platform", "source_platform"),
+    )
+
+
 class SourceRow(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     """Configured upstream sources (one per registered connector instance)."""
 
@@ -276,6 +331,7 @@ __all__ = [
     "EMBEDDING_DIM",
     "CrawlLogRow",
     "DatasetRow",
+    "DatasetSourceLink",
     "SourceRow",
     "TakedownRow",
 ]

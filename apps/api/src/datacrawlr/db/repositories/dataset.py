@@ -18,7 +18,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from datacrawlr.api.schemas.search import SearchFilters
 from datacrawlr.db.repositories.base import AsyncRepository
 from datacrawlr.models.dataset import Dataset
-from datacrawlr.models.orm import DatasetRow, SourceRow
+from datacrawlr.models.orm import DatasetRow, DatasetSourceLink, SourceRow
+from datacrawlr.normalization.dedup import Deduplicator
 
 # Pydantic field → ORM column name mapping. Identity for everything except
 # ``dataset_id`` (which doesn't exist on the row — the row PK is ``id`` and
@@ -78,6 +79,35 @@ def _utcnow() -> datetime:
 
 _DATETIME_FIELDS: frozenset[str] = frozenset({"created_at", "updated_at"})
 
+# Nullable columns whose enriched value must survive a thinner re-crawl —
+# never set them to None just because the new payload is None.
+_NULLABLE_PRESERVE: frozenset[str] = frozenset(
+    {
+        "long_description",
+        "license",
+        "license_type",
+        "license_intelligence",
+        "citation",
+        "doi",
+        "organization",
+        "geographic_scope",
+        "size_bytes",
+        "num_files",
+        "num_rows",
+        "schema",
+        "version",
+        "update_frequency",
+        "checksum",
+        "downloads_count",
+        "embedding",
+        "ai_summary",
+        "ai_insights",
+        "download_url",
+        "created_at",
+        "updated_at",
+    }
+)
+
 
 def _dataset_to_row_payload(dataset: Dataset) -> dict[str, Any]:
     """Convert a Pydantic ``Dataset`` into a dict keyed by ORM column names.
@@ -106,75 +136,99 @@ class DatasetRepository(AsyncRepository[DatasetRow]):
     # ------------------------------------------------------------------
 
     async def upsert_by_source(
-        self, session: AsyncSession, dataset: Dataset
+        self,
+        session: AsyncSession,
+        dataset: Dataset,
+        *,
+        deduplicator: Deduplicator | None = None,
     ) -> tuple[DatasetRow, bool]:
-        """Insert a new row or update the matching one in place.
+        """Insert, update, or merge based on three lookup strategies.
 
-        Lookup is by ``(source_platform, source_native_id)`` — the natural
-        key every connector knows. On update only fields whose value
-        actually changed are written back; ``last_seen_at`` is bumped on
-        every call.
+        Resolution order:
 
-        Returns the row and a ``was_created`` flag.
+        1. **Source link match** — if a ``dataset_source_links`` row
+           exists for ``(source_platform, source_native_id)``, update its
+           canonical row in place. This is the natural path every
+           connector takes on re-crawl.
+        2. **Cross-source dedup** — otherwise consult :class:`Deduplicator`
+           (DOI / checksum / title cascade). On hit, merge the incoming
+           dataset into the matched canonical row and append a non-primary
+           source link.
+        3. **Fresh insert** — no match anywhere: create the row plus its
+           primary source link.
+
+        Returns ``(row, was_created)``. ``was_created`` is ``True`` only
+        in case 3.
         """
         now = _utcnow()
-        stmt = (
-            select(DatasetRow)
-            .where(DatasetRow.source_platform == dataset.source_platform)
-            .where(DatasetRow.source_native_id == dataset.source_native_id)
+        dedup = deduplicator or Deduplicator()
+
+        # ---- 1. Source link lookup -----------------------------------
+        link_stmt = (
+            select(DatasetSourceLink)
+            .where(DatasetSourceLink.source_platform == dataset.source_platform)
+            .where(DatasetSourceLink.source_native_id == dataset.source_native_id)
             .limit(1)
         )
-        existing = (await session.execute(stmt)).scalar_one_or_none()
+        link = (await session.execute(link_stmt)).scalar_one_or_none()
+        existing: DatasetRow | None = None
+        if link is not None:
+            existing = await session.get(DatasetRow, link.dataset_id)
+
         new_payload = _dataset_to_row_payload(dataset)
 
-        if existing is None:
-            row = DatasetRow(
-                **new_payload,
-                indexed_at=new_payload.get("created_at") or dataset.indexed_at or now,
-                last_seen_at=now,
-            )
-            session.add(row)
+        if existing is not None:
+            self._apply_in_place_diff(existing, new_payload)
+            existing.last_seen_at = now
+            # Refresh the link's source_url in case it changed upstream.
+            if link is not None:
+                link.source_url = str(dataset.source_url)
             await session.flush()
-            return row, True
+            return existing, False
 
-        # Diff — only set columns whose Python values differ from the ORM
-        # snapshot. This avoids needless write amplification *and* keeps the
-        # row's session-tracked dirty state honest.
+        # ---- 2. Cross-source dedup -----------------------------------
+        match = await dedup.find_match(session, dataset)
+        if match is not None:
+            merged = await dedup.merge(session, match, dataset)
+            merged.last_seen_at = now
+            await session.flush()
+            return merged, False
+
+        # ---- 3. Fresh insert ----------------------------------------
+        row = DatasetRow(
+            **new_payload,
+            indexed_at=new_payload.get("created_at") or dataset.indexed_at or now,
+            last_seen_at=now,
+        )
+        session.add(row)
+        await session.flush()
+        # Primary link for the new canonical row.
+        session.add(
+            DatasetSourceLink(
+                dataset_id=row.id,
+                source_platform=dataset.source_platform,
+                source_native_id=dataset.source_native_id,
+                source_url=str(dataset.source_url),
+                is_primary=True,
+            )
+        )
+        await session.flush()
+        return row, True
+
+    @staticmethod
+    def _apply_in_place_diff(existing: DatasetRow, new_payload: dict[str, Any]) -> None:
+        """Write only the columns whose Python values changed.
+
+        ``None`` from a thinner re-crawl never blows away an enriched value
+        on the existing row — those columns are listed in
+        ``_NULLABLE_PRESERVE`` and skipped when incoming is ``None``.
+        """
         for column, new_value in new_payload.items():
-            if new_value is None and column in {
-                "long_description",
-                "license",
-                "license_type",
-                "license_intelligence",
-                "citation",
-                "doi",
-                "organization",
-                "geographic_scope",
-                "size_bytes",
-                "num_files",
-                "num_rows",
-                "schema",
-                "version",
-                "update_frequency",
-                "checksum",
-                "downloads_count",
-                "embedding",
-                "ai_summary",
-                "ai_insights",
-                "download_url",
-                "created_at",
-                "updated_at",
-            }:
-                # Don't blow away an enriched value with ``None`` from a
-                # subsequent thinner crawl.
+            if new_value is None and column in _NULLABLE_PRESERVE:
                 continue
             current = getattr(existing, column)
             if current != new_value:
                 setattr(existing, column, new_value)
-
-        existing.last_seen_at = now
-        await session.flush()
-        return existing, False
 
     # ------------------------------------------------------------------
     # Lookups

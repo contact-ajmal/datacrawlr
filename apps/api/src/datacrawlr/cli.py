@@ -7,6 +7,7 @@ exposed by ``python -m datacrawlr.cli`` inside containers.
 from __future__ import annotations
 
 import asyncio
+from typing import Any
 
 import typer
 from rich.console import Console
@@ -214,6 +215,212 @@ async def _stats() -> None:
     for modality, count in sorted(result["by_modality"].items()):
         by_modality_table.add_row(str(modality), str(count))
     console.print(by_modality_table)
+
+
+# ---------------------------------------------------------------------------
+# dedup
+# ---------------------------------------------------------------------------
+
+
+@app.command()
+def dedup(
+    dry_run: bool = typer.Option(
+        False,
+        "--dry-run",
+        help="Report likely duplicates without merging.",
+    ),
+    threshold: float = typer.Option(
+        0.92,
+        "--threshold",
+        min=0.5,
+        max=1.0,
+        help="Title-similarity threshold for fuzzy matches (default 0.92).",
+    ),
+    limit: int = typer.Option(
+        5_000,
+        "--limit",
+        help="Cap on rows scanned (newest first).",
+    ),
+) -> None:
+    """Scan the canonical store for likely cross-source duplicates.
+
+    For each candidate cluster reports the surviving (highest-quality)
+    canonical row plus the sources we'd merge in. Without ``--dry-run``,
+    performs the merges in-place.
+    """
+    asyncio.run(_dedup(dry_run=dry_run, threshold=threshold, limit=limit))
+
+
+async def _dedup(*, dry_run: bool, threshold: float, limit: int) -> None:
+    from sqlalchemy import select
+
+    from datacrawlr.models.dataset import Dataset
+    from datacrawlr.models.orm import DatasetRow, DatasetSourceLink
+    from datacrawlr.normalization.dedup import (
+        Deduplicator,
+        normalize_title,
+        primary_creator_name,
+        title_similarity,
+    )
+
+    sm = get_sessionmaker()
+    dedup = Deduplicator()
+
+    async with sm() as session:
+        stmt = select(DatasetRow).order_by(DatasetRow.indexed_at.desc()).limit(limit)
+        rows = list((await session.execute(stmt)).scalars().all())
+
+    # Bucket by (modality, primary-creator) — cheap candidate narrowing
+    # so we don't run O(n²) similarity on the full corpus.
+    buckets: dict[tuple[str, str], list[DatasetRow]] = {}
+    for row in rows:
+        creator = primary_creator_name(row.creators)
+        if not creator:
+            continue
+        key = (str(row.modality), creator.lower())
+        buckets.setdefault(key, []).append(row)
+
+    clusters: list[list[DatasetRow]] = []
+    for members in buckets.values():
+        if len(members) < 2:
+            continue
+        # Greedy clustering: pick the highest-quality survivor; everything
+        # else within the bucket whose normalized title sims past
+        # ``threshold`` joins its cluster.
+        seen: set[Any] = set()
+        for anchor in sorted(members, key=lambda r: -(r.metadata_quality_score or 0.0)):
+            if anchor.id in seen:
+                continue
+            cluster = [anchor]
+            anchor_norm = normalize_title(anchor.name)
+            if not anchor_norm:
+                continue
+            for cand in members:
+                if cand.id == anchor.id or cand.id in seen:
+                    continue
+                if title_similarity(anchor.name, cand.name) >= threshold:
+                    cluster.append(cand)
+                    seen.add(cand.id)
+            if len(cluster) >= 2:
+                seen.add(anchor.id)
+                clusters.append(cluster)
+
+    if not clusters:
+        console.print("[green]no duplicate clusters detected[/]")
+        return
+
+    table = Table(title=f"Duplicate clusters ({len(clusters)})", header_style="bold")
+    table.add_column("Survivor")
+    table.add_column("Sources to merge", overflow="fold")
+    table.add_column("Quality (high→low)")
+
+    for cluster in clusters:
+        survivor = cluster[0]
+        losers = cluster[1:]
+        table.add_row(
+            f"{survivor.name}\n[dim]{survivor.source_platform}/{survivor.source_native_id}[/]",
+            "\n".join(
+                f"• {row.source_platform}/{row.source_native_id} — {row.name}" for row in losers
+            ),
+            " → ".join(f"{int(row.metadata_quality_score or 0)}" for row in cluster),
+        )
+    console.print(table)
+
+    if dry_run:
+        console.print("[yellow]dry-run[/]: pass without --dry-run to merge.")
+        return
+
+    # Perform merges. For each loser we:
+    #   1. Build a synthetic Dataset from the loser's row (minimum
+    #      fields needed by merge — the merger only reads the loser's
+    #      content fields and source pair).
+    #   2. Call Deduplicator.merge to fold it into the survivor + add a
+    #      non-primary link.
+    #   3. Re-target any existing source links from the loser to the
+    #      survivor (recording ``merged_from``), then delete the loser
+    #      row. Cascade on the FK cleans up dangling references.
+    async with sm() as session:
+        merged_count = 0
+        for cluster in clusters:
+            survivor_row = await session.get(DatasetRow, cluster[0].id)
+            if survivor_row is None:
+                continue
+            for loser_proxy in cluster[1:]:
+                loser = await session.get(DatasetRow, loser_proxy.id)
+                if loser is None:
+                    continue
+                synthetic = Dataset.model_validate(_row_to_dict(loser))
+                await dedup.merge(session, survivor_row, synthetic)
+
+                # Move every link previously pointing at the loser to the
+                # survivor, recording ``merged_from`` for the audit trail.
+                links_stmt = select(DatasetSourceLink).where(
+                    DatasetSourceLink.dataset_id == loser.id
+                )
+                for link in (await session.execute(links_stmt)).scalars().all():
+                    link.merged_from = loser.id
+                    link.dataset_id = survivor_row.id
+                    link.is_primary = False
+                await session.flush()
+
+                await session.delete(loser)
+                merged_count += 1
+        await session.commit()
+    console.print(f"[green]merged {merged_count} duplicate row(s) into their survivors[/]")
+
+
+def _row_to_dict(row: Any) -> dict[str, Any]:
+    """Convert a :class:`DatasetRow` to a dict suitable for
+    ``Dataset.model_validate``."""
+    return {
+        "dataset_id": str(row.id),
+        "slug": row.slug,
+        "name": row.name,
+        "description": row.description,
+        "long_description": row.long_description,
+        "source_platform": row.source_platform,
+        "source_url": row.source_url,
+        "source_native_id": row.source_native_id,
+        "download_url": row.download_url,
+        "license": row.license,
+        "license_type": row.license_type,
+        "license_intelligence": row.license_intelligence,
+        "access_type": row.access_type,
+        "citation": row.citation,
+        "doi": row.doi,
+        "creators": row.creators,
+        "organization": row.organization,
+        "tags": row.tags,
+        "modality": row.modality,
+        "ml_task": row.ml_task,
+        "domain": row.domain,
+        "file_formats": row.file_formats,
+        "language": row.language,
+        "geographic_scope": row.geographic_scope,
+        "size_bytes": row.size_bytes,
+        "num_files": row.num_files,
+        "num_rows": row.num_rows,
+        "schema": row.schema,
+        "created_at": row.created_at,
+        "updated_at": row.updated_at,
+        "version": row.version,
+        "update_frequency": row.update_frequency,
+        "api_available": row.api_available,
+        "benchmark_available": row.benchmark_available,
+        "checksum": row.checksum,
+        "metadata_quality_score": row.metadata_quality_score,
+        "popularity_score": row.popularity_score,
+        "freshness_score": row.freshness_score,
+        "citations_count": row.citations_count,
+        "downloads_count": row.downloads_count,
+        "ai_summary": row.ai_summary,
+        "ai_insights": row.ai_insights,
+        "warnings": row.warnings,
+        "derived_from": row.derived_from,
+        "related_to": row.related_to,
+        "indexed_at": row.indexed_at,
+        "last_seen_at": row.last_seen_at,
+    }
 
 
 if __name__ == "__main__":  # pragma: no cover
