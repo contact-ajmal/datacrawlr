@@ -137,7 +137,8 @@ class Dataset(BaseModel):
     freshness_score: float = 0.0  # 0-100
     citations_count: int = 0
     downloads_count: int | None = None
-    embedding: list[float] | None = None  # 768-dim vector
+    embedding: list[float] | None = None  # 384-dim (BAAI/bge-small-en-v1.5)
+    embedding_model_version: str | None = None  # which model produced ``embedding``
 
     # --- AI enrichment (computed) ------------------------------------------
     ai_summary: str | None = None

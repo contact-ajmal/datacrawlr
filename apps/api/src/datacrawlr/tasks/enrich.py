@@ -37,6 +37,8 @@ _ENRICHED_FIELDS: tuple[str, ...] = (
     "ml_task",
     "modality",
     "license_intelligence",
+    "embedding",
+    "embedding_model_version",
     "metadata_quality_score",
     "popularity_score",
     "freshness_score",
@@ -136,4 +138,70 @@ def _dump(value: Any) -> Any:
     return value
 
 
-__all__ = ["app", "enrich_dataset_task"]
+# --------------------------------------------------------------------------
+# Standalone embedding task
+# --------------------------------------------------------------------------
+
+
+@app.task(name="enrich.embed")  # type: ignore[untyped-decorator]
+def embed_dataset_task(
+    dataset_id: str,
+    model_name: str | None = None,
+) -> dict[str, Any]:
+    """Recompute the embedding for one dataset and re-index it.
+
+    Useful for backfills (``recompute-embeddings``), model upgrades, and
+    one-off recomputations from the CLI. Bypasses the rest of the
+    enrichment chain.
+    """
+    return asyncio.run(_embed_async(dataset_id, model_name=model_name))
+
+
+async def _embed_async(
+    dataset_id: str,
+    *,
+    model_name: str | None,
+) -> dict[str, Any]:
+    async with task_lifecycle():
+        return await _embed_inner(dataset_id, model_name=model_name)
+
+
+async def _embed_inner(
+    dataset_id: str,
+    *,
+    model_name: str | None,
+) -> dict[str, Any]:
+    # Imported here so the worker doesn't pay sentence-transformers'
+    # import cost until an embed task actually fires.
+    from datacrawlr.enrichment.embedding import DEFAULT_MODEL, EmbeddingEnricher
+
+    sm = get_sessionmaker()
+    async with sm() as session:
+        row = await session.get(DatasetRow, uuid.UUID(dataset_id))
+        if row is None:
+            log.warning("embed_dataset_missing", dataset_id=dataset_id)
+            return {"status": "missing", "dataset_id": dataset_id}
+
+        dataset = Dataset.model_validate(row, from_attributes=True)
+        enricher = EmbeddingEnricher(model_name or DEFAULT_MODEL)
+        enriched = await enricher.enrich(dataset)
+
+        if enriched.embedding is None:
+            return {"status": "skipped", "dataset_id": dataset_id}
+
+        row.embedding = enriched.embedding
+        row.embedding_model_version = enriched.embedding_model_version
+        await session.commit()
+
+    from datacrawlr.tasks.index import index_dataset_task
+
+    index_dataset_task.delay(dataset_id)
+    return {
+        "status": "embedded",
+        "dataset_id": dataset_id,
+        "dim": len(enriched.embedding),
+        "model": enriched.embedding_model_version,
+    }
+
+
+__all__ = ["app", "embed_dataset_task", "enrich_dataset_task"]

@@ -218,6 +218,120 @@ async def _stats() -> None:
 
 
 # ---------------------------------------------------------------------------
+# recompute-embeddings
+# ---------------------------------------------------------------------------
+
+
+@app.command("recompute-embeddings")
+def recompute_embeddings_cmd(
+    missing_only: bool = typer.Option(
+        True,
+        "--missing-only/--all",
+        help="Only embed rows where embedding IS NULL (default) — or all rows.",
+    ),
+    model: str = typer.Option(
+        "BAAI/bge-small-en-v1.5",
+        "--model",
+        help="SentenceTransformer checkpoint to use.",
+    ),
+    batch_size: int = typer.Option(
+        50,
+        "--batch-size",
+        "-b",
+        min=1,
+        help="Sessions per commit. Lower values use less RAM, higher are faster.",
+    ),
+    limit: int | None = typer.Option(
+        None,
+        "--limit",
+        help="Stop after embedding this many rows (useful for testing).",
+    ),
+) -> None:
+    """(Re)compute embeddings for datasets in bulk.
+
+    Loads the model once and iterates the datasets table in primary-key
+    order. ``--missing-only`` (default) skips rows that already have an
+    embedding; pass ``--all`` to re-embed everything after a model bump.
+    """
+    asyncio.run(
+        _recompute_embeddings(
+            missing_only=missing_only,
+            model=model,
+            batch_size=batch_size,
+            limit=limit,
+        )
+    )
+
+
+async def _recompute_embeddings(
+    *,
+    missing_only: bool,
+    model: str,
+    batch_size: int,
+    limit: int | None,
+) -> None:
+    from sqlalchemy import func, select
+
+    from datacrawlr.enrichment.embedding import EmbeddingEnricher
+    from datacrawlr.models.dataset import Dataset
+    from datacrawlr.models.orm import DatasetRow
+
+    sm = get_sessionmaker()
+    enricher = EmbeddingEnricher(model)
+
+    async with sm() as session:
+        count_stmt = select(func.count()).select_from(DatasetRow)
+        if missing_only:
+            count_stmt = count_stmt.where(DatasetRow.embedding.is_(None))
+        total = (await session.execute(count_stmt)).scalar_one()
+
+    if total == 0:
+        console.print("[green]nothing to embed.[/]")
+        return
+
+    console.print(
+        f"Embedding [bold]{total}[/] dataset(s) with [cyan]{model}[/] "
+        f"(batch_size={batch_size}{f', limit={limit}' if limit else ''})"
+    )
+
+    embedded = 0
+    skipped = 0
+    last_id: Any = None
+
+    while True:
+        async with sm() as session:
+            stmt = select(DatasetRow).order_by(DatasetRow.id).limit(batch_size)
+            if missing_only:
+                stmt = stmt.where(DatasetRow.embedding.is_(None))
+            if last_id is not None:
+                stmt = stmt.where(DatasetRow.id > last_id)
+
+            rows = list((await session.execute(stmt)).scalars().all())
+            if not rows:
+                break
+
+            for row in rows:
+                if limit is not None and embedded >= limit:
+                    break
+                dataset = Dataset.model_validate(row, from_attributes=True)
+                enriched = await enricher.enrich(dataset)
+                if enriched.embedding is None:
+                    skipped += 1
+                    continue
+                row.embedding = enriched.embedding
+                row.embedding_model_version = enriched.embedding_model_version
+                embedded += 1
+
+            await session.commit()
+            last_id = rows[-1].id
+
+        if limit is not None and embedded >= limit:
+            break
+
+    console.print(f"[green]done.[/] embedded={embedded} skipped={skipped} model={model}")
+
+
+# ---------------------------------------------------------------------------
 # dedup
 # ---------------------------------------------------------------------------
 

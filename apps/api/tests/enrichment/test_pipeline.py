@@ -63,7 +63,9 @@ async def test_run_isolates_failures() -> None:
     assert enriched.tags == ["first", "third"]
 
 
-async def test_default_pipeline_has_all_four_enrichers() -> None:
+async def test_default_pipeline_has_all_five_enrichers() -> None:
+    """Spec priorities — ml_task(10) → modality(20) → license(30) →
+    quality(40) → embedding(50)."""
     pipeline = default_pipeline()
     names = [e.name for e in pipeline.enrichers]
     assert names == [
@@ -71,12 +73,38 @@ async def test_default_pipeline_has_all_four_enrichers() -> None:
         "modality_refiner",
         "license_analyzer",
         "quality_scorer",
+        "embedding_enricher",
     ]
 
 
 async def test_end_to_end_real_dataset_produces_scores() -> None:
-    """Run the production chain over a realistic dataset and verify each
-    enricher's footprint shows up in the output."""
+    """Run the production chain (with a stub embedder) over a realistic
+    dataset and verify each enricher's footprint shows up in the output.
+
+    Build the pipeline by hand so the embedder gets a stub encode_fn —
+    otherwise this test would download the 130 MB SentenceTransformer
+    checkpoint on every run.
+    """
+    from datacrawlr.enrichment import (
+        EmbeddingEnricher,
+        EnrichmentPipeline,
+        LicenseAnalyzer,
+        MLTaskClassifier,
+        ModalityRefiner,
+        QualityScorer,
+    )
+    from datacrawlr.models.orm import EMBEDDING_DIM
+
+    pipeline = EnrichmentPipeline(
+        [
+            MLTaskClassifier(),
+            ModalityRefiner(),
+            LicenseAnalyzer(),
+            EmbeddingEnricher(encode_fn=lambda _text: [0.1] * EMBEDDING_DIM),
+            QualityScorer(),
+        ]
+    )
+
     ds = make_dataset(
         tags=["task_categories:image-classification", "vision"],
         file_formats=["png", "jpg"],
@@ -84,7 +112,7 @@ async def test_end_to_end_real_dataset_produces_scores() -> None:
         long_description="A complete dataset.",
         downloads_count=1_000,
     )
-    enriched = await default_pipeline().run(ds)
+    enriched = await pipeline.run(ds)
     # Classifier added the task.
     assert "classification" in enriched.ml_task
     # Modality refiner promoted IMAGE from OTHER.
@@ -92,6 +120,9 @@ async def test_end_to_end_real_dataset_produces_scores() -> None:
     # License analyzer produced intelligence.
     assert enriched.license_intelligence is not None
     assert enriched.license_intelligence.risk_level == "low"
+    # Embedder ran.
+    assert enriched.embedding is not None
+    assert len(enriched.embedding) == EMBEDDING_DIM
     # Quality scorer set the final scores.
     assert enriched.metadata_quality_score > 0
     assert enriched.popularity_score > 0

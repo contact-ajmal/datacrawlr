@@ -39,7 +39,13 @@ from sqlalchemy.orm import Mapped, mapped_column
 from datacrawlr.db.base import Base, TimestampMixin, UUIDPrimaryKeyMixin
 from datacrawlr.models.enums import AccessType, LicenseType, MLTask, Modality, SourcePlatform
 
-EMBEDDING_DIM = 768
+#: Dense embedding dimensionality.
+#:
+#: Bumping this requires an Alembic migration that drops the HNSW index,
+#: ALTERs the column to ``vector(N)`` (with ``USING NULL`` since old
+#: vectors aren't dimension-compatible), and re-creates the index. After
+#: the migration, run ``datacrawlr recompute-embeddings`` to populate.
+EMBEDDING_DIM = 384
 
 # Reusable enum types — naming them keeps the generated PostgreSQL type
 # names stable across migrations.
@@ -149,6 +155,7 @@ class DatasetRow(UUIDPrimaryKeyMixin, Base):
     )
     downloads_count: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
     embedding: Mapped[list[float] | None] = mapped_column(Vector(EMBEDDING_DIM), nullable=True)
+    embedding_model_version: Mapped[str | None] = mapped_column(String(255), nullable=True)
 
     # --- AI enrichment (computed) ------------------------------------------
     ai_summary: Mapped[str | None] = mapped_column(Text, nullable=True)
