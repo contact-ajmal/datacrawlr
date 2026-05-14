@@ -1,30 +1,139 @@
 """Enrichment Celery tasks.
 
-Stub for Phase 5; Phase 6 fills this in (ML task classifier, embeddings,
-license intelligence, AI summary). The pipeline already fans out an
-``enrich.dataset`` task per normalized row so the worker can drain it.
+The normalize task fans out an ``enrich.dataset`` per upserted row.
+This task:
+
+    1. Loads the canonical row from Postgres.
+    2. Validates it into a Pydantic ``Dataset``.
+    3. Runs the enrichment chain (ml_task → modality → license → quality).
+    4. Diff-updates the row with the enriched fields.
+    5. Enqueues a re-index so OpenSearch reflects the new scores.
+
+Per-enricher exceptions are isolated inside :class:`EnrichmentPipeline`;
+this task's only failure mode is row not found or database connectivity.
 """
 
 from __future__ import annotations
 
+import asyncio
+import uuid
 from typing import Any
 
+from datacrawlr.db.session import get_sessionmaker
+from datacrawlr.enrichment import default_pipeline
+from datacrawlr.models.dataset import Dataset
+from datacrawlr.models.orm import DatasetRow
+from datacrawlr.tasks._lifecycle import task_lifecycle
 from datacrawlr.tasks.celery_app import app
 from datacrawlr.utils.logger import get_logger
 
 log = get_logger(__name__)
 
 
+# Fields the enrichment chain may touch. Listed here so the diff-apply
+# step doesn't blow away rows the enrichment didn't address (e.g.
+# size_bytes, source attribution, schema).
+_ENRICHED_FIELDS: tuple[str, ...] = (
+    "ml_task",
+    "modality",
+    "license_intelligence",
+    "metadata_quality_score",
+    "popularity_score",
+    "freshness_score",
+)
+
+
 @app.task(name="enrich.dataset")  # type: ignore[untyped-decorator]
 def enrich_dataset_task(dataset_id: str) -> dict[str, Any]:
-    """Placeholder enrichment task.
+    """Synchronous Celery entry point. See module docstring."""
+    return asyncio.run(_enrich_async(dataset_id))
 
-    Phase 6 turns this into a real pipeline (modality classifier,
-    embeddings, AI summary, license intelligence). For now we just
-    acknowledge the work so the queue drains.
+
+async def _enrich_async(dataset_id: str) -> dict[str, Any]:
+    async with task_lifecycle():
+        return await _enrich_inner(dataset_id)
+
+
+async def _enrich_inner(dataset_id: str) -> dict[str, Any]:
+    sm = get_sessionmaker()
+    async with sm() as session:
+        row = await session.get(DatasetRow, uuid.UUID(dataset_id))
+        if row is None:
+            log.warning("enrich_dataset_missing", dataset_id=dataset_id)
+            return {"status": "missing", "dataset_id": dataset_id}
+
+        dataset = Dataset.model_validate(row, from_attributes=True)
+        pipeline = default_pipeline()
+        enriched = await pipeline.run(dataset)
+
+        changes = _diff_apply(row, enriched)
+        if changes:
+            await session.commit()
+        else:
+            await session.rollback()
+
+    # Re-index so the new quality / popularity / modality reach OpenSearch.
+    # Lazy import to avoid pulling the opensearch client into the worker
+    # boot path unless a task actually fires.
+    from datacrawlr.tasks.index import index_dataset_task
+
+    if changes:
+        index_dataset_task.delay(dataset_id)
+
+    log.info(
+        "enrich_done",
+        dataset_id=dataset_id,
+        slug=enriched.slug,
+        changed=list(changes.keys()),
+        quality=enriched.metadata_quality_score,
+        popularity=enriched.popularity_score,
+        freshness=enriched.freshness_score,
+    )
+    return {
+        "status": "enriched" if changes else "noop",
+        "dataset_id": dataset_id,
+        "slug": enriched.slug,
+        "changed_fields": list(changes.keys()),
+        "metadata_quality_score": enriched.metadata_quality_score,
+        "popularity_score": enriched.popularity_score,
+        "freshness_score": enriched.freshness_score,
+    }
+
+
+def _diff_apply(row: DatasetRow, enriched: Dataset) -> dict[str, Any]:
+    """Set only the columns whose value actually changed.
+
+    Returns a dict of ``{column: new_value}`` for telemetry; an empty
+    dict means the pipeline was a no-op and the caller can skip the
+    commit.
     """
-    log.info("enrich_dataset_stub", dataset_id=dataset_id)
-    return {"status": "noop", "dataset_id": dataset_id}
+    payload = enriched.model_dump(mode="json", include=set(_ENRICHED_FIELDS))
+    changes: dict[str, Any] = {}
+    for field in _ENRICHED_FIELDS:
+        new_value = payload.get(field)
+        current = getattr(row, field)
+        # Pydantic dump renders nested models as dicts; ORM stores them
+        # as JSONB. Compare via the dumped form.
+        current_dump = _dump(current)
+        if current_dump != new_value:
+            setattr(row, field, new_value)
+            changes[field] = new_value
+    return changes
+
+
+def _dump(value: Any) -> Any:
+    """Render an ORM-side value into the same shape Pydantic's
+    ``model_dump(mode='json')`` produces — so the diff doesn't trip on
+    cosmetic dict / model differences."""
+    if value is None:
+        return None
+    if hasattr(value, "model_dump"):
+        return value.model_dump(mode="json")
+    if isinstance(value, list):
+        return [_dump(v) for v in value]
+    if hasattr(value, "value"):  # StrEnum
+        return value.value
+    return value
 
 
 __all__ = ["app", "enrich_dataset_task"]
