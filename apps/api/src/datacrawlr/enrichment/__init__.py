@@ -17,6 +17,7 @@ Individual enrichers are also exported for direct unit testing.
 
 from __future__ import annotations
 
+from datacrawlr.enrichment.ai_summary import AISummaryEnricher
 from datacrawlr.enrichment.embedding import EmbeddingEnricher
 from datacrawlr.enrichment.license_analyzer import LicenseAnalyzer
 from datacrawlr.enrichment.ml_task_classifier import MLTaskClassifier
@@ -26,13 +27,14 @@ from datacrawlr.enrichment.quality import QualityScorer
 
 
 def default_pipeline() -> EnrichmentPipeline:
-    """Production chain — ml_task → modality → license → quality → embedding.
+    """Production chain — ml_task → modality → license → quality → embedding → ai_summary.
 
     Priority order is set by each enricher's ``priority`` ClassVar
-    (10/20/30/40/50). Quality scoring runs before the embedder because
-    its formula doesn't depend on the embedding; putting the embedder
-    last keeps the longest-running stage isolated and easy to skip when
-    the model isn't installed (CI without the heavy ML deps).
+    (10/20/30/40/50/60). Quality scoring runs before the embedder because
+    its formula doesn't depend on the embedding. The AI summary stage runs
+    last because it's the only stage that costs real money — putting it
+    after embedding means we never burn LLM budget on a record whose
+    cheaper enrichments failed.
     """
     return EnrichmentPipeline(
         [
@@ -41,11 +43,13 @@ def default_pipeline() -> EnrichmentPipeline:
             LicenseAnalyzer(),
             QualityScorer(),
             EmbeddingEnricher(),
+            AISummaryEnricher(),
         ]
     )
 
 
 __all__ = [
+    "AISummaryEnricher",
     "EmbeddingEnricher",
     "Enricher",
     "EnrichmentPipeline",

@@ -63,9 +63,9 @@ async def test_run_isolates_failures() -> None:
     assert enriched.tags == ["first", "third"]
 
 
-async def test_default_pipeline_has_all_five_enrichers() -> None:
+async def test_default_pipeline_has_all_six_enrichers() -> None:
     """Spec priorities — ml_task(10) → modality(20) → license(30) →
-    quality(40) → embedding(50)."""
+    quality(40) → embedding(50) → ai_summary(60)."""
     pipeline = default_pipeline()
     names = [e.name for e in pipeline.enrichers]
     assert names == [
@@ -74,6 +74,7 @@ async def test_default_pipeline_has_all_five_enrichers() -> None:
         "license_analyzer",
         "quality_scorer",
         "embedding_enricher",
+        "ai_summary_enricher",
     ]
 
 

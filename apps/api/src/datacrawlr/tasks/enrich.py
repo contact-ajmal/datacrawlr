@@ -42,6 +42,8 @@ _ENRICHED_FIELDS: tuple[str, ...] = (
     "metadata_quality_score",
     "popularity_score",
     "freshness_score",
+    "ai_summary",
+    "ai_insights",
 )
 
 
@@ -204,4 +206,64 @@ async def _embed_inner(
     }
 
 
-__all__ = ["app", "embed_dataset_task", "enrich_dataset_task"]
+# --------------------------------------------------------------------------
+# Standalone AI summary task
+# --------------------------------------------------------------------------
+
+
+@app.task(name="enrich.ai_summary", rate_limit="60/m")  # type: ignore[untyped-decorator]
+def ai_summary_task(dataset_id: str) -> dict[str, Any]:
+    """Generate ``ai_summary`` + ``ai_insights`` for one dataset.
+
+    Rate-limited at 60/min/worker so a backfill can't accidentally drain
+    the daily LLM budget in a single burst.
+    """
+    return asyncio.run(_ai_summary_async(dataset_id))
+
+
+async def _ai_summary_async(dataset_id: str) -> dict[str, Any]:
+    async with task_lifecycle():
+        return await _ai_summary_inner(dataset_id)
+
+
+async def _ai_summary_inner(dataset_id: str) -> dict[str, Any]:
+    from datacrawlr.enrichment.ai_summary import AISummaryEnricher
+
+    sm = get_sessionmaker()
+    async with sm() as session:
+        row = await session.get(DatasetRow, uuid.UUID(dataset_id))
+        if row is None:
+            log.warning("ai_summary_dataset_missing", dataset_id=dataset_id)
+            return {"status": "missing", "dataset_id": dataset_id}
+
+        dataset = Dataset.model_validate(row, from_attributes=True)
+        enricher = AISummaryEnricher()
+        enriched = await enricher.enrich(dataset)
+
+        summary_changed = enriched.ai_summary != row.ai_summary
+        insights_changed = enriched.ai_insights != row.ai_insights
+        if not (summary_changed or insights_changed):
+            return {"status": "noop", "dataset_id": dataset_id}
+
+        row.ai_summary = enriched.ai_summary
+        row.ai_insights = enriched.ai_insights
+        await session.commit()
+
+    from datacrawlr.tasks.index import index_dataset_task
+
+    index_dataset_task.delay(dataset_id)
+    return {
+        "status": "summarized",
+        "dataset_id": dataset_id,
+        "slug": enriched.slug,
+        "summary_len": len(enriched.ai_summary or ""),
+        "insight_count": len(enriched.ai_insights or []),
+    }
+
+
+__all__ = [
+    "ai_summary_task",
+    "app",
+    "embed_dataset_task",
+    "enrich_dataset_task",
+]

@@ -32,6 +32,8 @@ dependencies = [
     "aiofiles",
     "protego",
     "rapidfuzz",
+    "anthropic",
+    "openai",
 ]
 
 [project.optional-dependencies]

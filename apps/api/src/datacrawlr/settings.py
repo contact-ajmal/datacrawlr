@@ -58,6 +58,29 @@ class Settings(BaseSettings):
     default_rate_limit_rps: float = 2.0
     default_timeout_seconds: float = 30.0
 
+    # --- LLM enrichment ----------------------------------------------------
+    # ``none`` (default) keeps AI summary generation off so the stack runs
+    # without API keys. Flip to ``anthropic`` or ``openai`` once the keys
+    # are in ``.env.local``.
+    llm_provider: Literal["none", "anthropic", "openai", "local"] = "none"
+    anthropic_api_key: str = Field(default="")
+    openai_api_key: str = Field(default="")
+    llm_model: str = Field(
+        default="claude-haiku-4-5-20251001",
+        description=(
+            "Model identifier passed straight to the provider SDK. "
+            "Defaults match Anthropic; switch when LLM_PROVIDER=openai."
+        ),
+    )
+    llm_daily_budget_usd: float = Field(
+        default=5.00,
+        ge=0.0,
+        description=(
+            "Soft cap on LLM spend per UTC day. The enricher skips work "
+            "(rather than throwing) once consumed_today >= limit."
+        ),
+    )
+
     # --- CORS --------------------------------------------------------------
     # ``NoDecode`` keeps pydantic-settings from JSON-parsing the env value;
     # the validator below splits a plain comma-separated string instead.
