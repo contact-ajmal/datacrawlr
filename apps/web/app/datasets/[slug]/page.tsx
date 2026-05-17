@@ -6,21 +6,32 @@ import { DatasetHero } from "@/components/dataset/DatasetHero"
 import { DatasetWarnings } from "@/components/dataset/DatasetWarnings"
 import { HistoryRecorder } from "@/components/dataset/HistoryRecorder"
 import { PageTransition } from "@/components/motion/PageTransition"
-import { getDatasetBySlug, getRelatedDatasets } from "@/lib/data"
-import { datasets as mockDatasets } from "@/lib/mock-data"
+import {
+  getDatasetBySlug,
+  getRelatedDatasets,
+  getTrendingDatasets,
+} from "@/lib/data"
+
+// Re-render the cached HTML on demand at most once per hour. Slugs not in
+// `generateStaticParams` are rendered on first request and then cached for
+// the same window — classic ISR.
+export const revalidate = 3600
 
 interface DatasetPageProps {
   params: Promise<{ slug: string }>
 }
 
-export function generateStaticParams() {
-  // Only pre-render mock slugs when running against fixtures. In API mode the
-  // dataset universe is much larger and not known at build time — let Next.js
-  // render those routes on demand.
-  if (process.env.NEXT_PUBLIC_USE_MOCK_DATA === "true") {
-    return mockDatasets.map((d) => ({ slug: d.slug }))
+export async function generateStaticParams() {
+  // Pre-render the top-N most popular slugs at build time so the marquee
+  // detail pages are statically served. Less popular pages fall through to
+  // on-demand ISR. If the backend is unreachable during build (CI without
+  // the API up), skip prerendering rather than failing the build.
+  try {
+    const trending = await getTrendingDatasets(1000)
+    return trending.map((d) => ({ slug: d.slug }))
+  } catch {
+    return []
   }
-  return []
 }
 
 export async function generateMetadata({

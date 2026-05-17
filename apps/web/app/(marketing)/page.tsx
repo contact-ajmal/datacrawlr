@@ -29,10 +29,12 @@ export const metadata: Metadata = {
 }
 
 export default async function Home() {
+  // Each rail degrades to an empty array if the backend can't be reached
+  // (e.g. CI build with the API down) instead of blowing up the page.
   const [trending, recentlyUpdated, pool, stats] = await Promise.all([
-    getTrendingDatasets(8),
-    getRecentlyUpdated(3),
-    getDatasets(200),
+    getTrendingDatasets(8).catch(() => []),
+    getRecentlyUpdated(3).catch(() => []),
+    getDatasets(200).catch(() => []),
     getStats().catch(() => null),
   ])
   const underrated = pool

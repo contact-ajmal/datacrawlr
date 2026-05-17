@@ -44,8 +44,15 @@ export default async function CollectionPage({ params }: CollectionPageProps) {
   const collection = await getCollectionBySlug(slug)
   if (!collection) notFound()
 
+  // Tolerate per-dataset fetch failures so a single missing slug (or an
+  // unreachable backend at build time) doesn't take the whole page down.
+  // ISR will pick up the rest on the next revalidation.
   const datasets: Dataset[] = (
-    await Promise.all(collection.datasetSlugs.map((s) => getDatasetBySlug(s)))
+    await Promise.all(
+      collection.datasetSlugs.map((s) =>
+        getDatasetBySlug(s).catch(() => null)
+      )
+    )
   ).filter((d): d is Dataset => d !== null)
 
   const related = await getCollectionsByCurator(

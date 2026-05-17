@@ -22,7 +22,7 @@ import { cn, formatNumber } from "@/lib/utils"
 
 interface SearchSubHeaderProps {
   query: string
-  resultCount: number
+  resultCount: number | null
   sort: SortMode
   onSortChange: (next: SortMode) => void
   onOpenFilters?: () => void
@@ -100,7 +100,9 @@ export function SearchSubHeader({
                 "Showing all datasets"
               )}
             </span>
-            <Badge variant="neutral">{resultCount} datasets</Badge>
+            <Badge variant="neutral">
+              {resultCount === null ? "…" : `${resultCount} datasets`}
+            </Badge>
           </div>
           <div className="flex items-center gap-2">
             {onOpenFilters ? (
