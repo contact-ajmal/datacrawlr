@@ -17,7 +17,7 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from datacrawlr import __version__ as app_version
-from datacrawlr.api.routers import datasets, health, search
+from datacrawlr.api.routers import datasets, graph, health, search, sources, stats
 from datacrawlr.db.session import get_engine
 from datacrawlr.settings import get_settings
 from datacrawlr.utils.logger import get_logger
@@ -103,6 +103,9 @@ def create_app() -> FastAPI:
     v1.include_router(health.v1_router)
     v1.include_router(datasets.router)
     v1.include_router(search.router)
+    v1.include_router(graph.router)
+    v1.include_router(sources.router)
+    v1.include_router(stats.router)
     app.mount("/v1", v1)
     # Expose the versioned sub-app so tests can apply dependency overrides
     # to it directly — mounting creates a separate FastAPI instance whose

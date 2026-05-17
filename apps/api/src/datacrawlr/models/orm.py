@@ -37,7 +37,14 @@ from sqlalchemy.dialects.postgresql import ARRAY, JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
 from datacrawlr.db.base import Base, TimestampMixin, UUIDPrimaryKeyMixin
-from datacrawlr.models.enums import AccessType, LicenseType, MLTask, Modality, SourcePlatform
+from datacrawlr.models.enums import (
+    AccessType,
+    EdgeKind,
+    LicenseType,
+    MLTask,
+    Modality,
+    SourcePlatform,
+)
 
 #: Dense embedding dimensionality.
 #:
@@ -60,6 +67,7 @@ _access_type_enum = SAEnum(
 _source_platform_enum = SAEnum(
     SourcePlatform, name="source_platform", values_callable=lambda e: [m.value for m in e]
 )
+_edge_kind_enum = SAEnum(EdgeKind, name="edge_kind", values_callable=lambda e: [m.value for m in e])
 
 
 class DatasetRow(UUIDPrimaryKeyMixin, Base):
@@ -312,6 +320,62 @@ class CrawlLogRow(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     )
 
 
+class DatasetRelationshipRow(UUIDPrimaryKeyMixin, Base):
+    """One directed edge between two canonical datasets.
+
+    The graph endpoint (Phase 7.2) reads this table directly; the
+    normalization layer writes here whenever it can resolve a structural
+    link (Zenodo ``related_identifiers``, DOI-derived lineage, HF
+    benchmark pointers, etc.).
+
+    Invariants:
+        - At most one row per ``(source_dataset_id, target_dataset_id, kind)``
+          — duplicate writes are upserts on confidence / weight, not new
+          rows.
+        - Self-edges are disallowed via a CHECK constraint (a dataset
+          can't be derived from itself).
+        - ``weight`` is a 0-1 confidence/strength scalar — the frontend
+          uses it for edge thickness in the force layout.
+        - ``kind`` is an :class:`EdgeKind` (``derived`` | ``similar`` |
+          ``benchmark`` | ``cites``); the matching DB enum is declared
+          inline (``edge_kind``).
+        - ``discovered_via`` is free-form free-text that records *how*
+          the edge was inferred (e.g. ``"zenodo:related_identifiers"``,
+          ``"doi-match"``). Used for debugging + provenance.
+    """
+
+    __tablename__ = "dataset_relationships"
+
+    source_dataset_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("datasets.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    target_dataset_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("datasets.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    kind: Mapped[EdgeKind] = mapped_column(_edge_kind_enum, nullable=False)
+    weight: Mapped[float] = mapped_column(Float, nullable=False, default=1.0, server_default="1")
+    discovered_via: Mapped[str] = mapped_column(String(64), nullable=False)
+    discovered_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+
+    __table_args__ = (
+        UniqueConstraint(
+            "source_dataset_id",
+            "target_dataset_id",
+            "kind",
+            name="uq_dataset_relationship",
+        ),
+        Index("ix_dataset_relationships_source", "source_dataset_id"),
+        Index("ix_dataset_relationships_target", "target_dataset_id"),
+        Index("ix_dataset_relationships_kind", "kind"),
+    )
+
+
 class TakedownRow(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     """Compliance: source-requested removal records."""
 
@@ -337,6 +401,7 @@ class TakedownRow(UUIDPrimaryKeyMixin, TimestampMixin, Base):
 __all__ = [
     "EMBEDDING_DIM",
     "CrawlLogRow",
+    "DatasetRelationshipRow",
     "DatasetRow",
     "DatasetSourceLink",
     "SourceRow",

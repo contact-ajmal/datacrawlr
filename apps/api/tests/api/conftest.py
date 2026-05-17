@@ -98,13 +98,16 @@ class StubSession:
     Tests register the rows they want to return via ``set_rows`` and the
     stub satisfies both ``session.execute(stmt).scalars().all()`` and
     ``session.execute(stmt).scalar_one_or_none()`` from the same list.
+
+    ``rows`` is typed as ``list[Any]`` because different routers expect
+    different row types (DatasetRow, SourceRow, raw tuples for CTE walks).
     """
 
-    def __init__(self, rows: list[DatasetRow] | None = None) -> None:
+    def __init__(self, rows: list[Any] | None = None) -> None:
         self.rows = list(rows or [])
         self.executed: list[Any] = []
 
-    def set_rows(self, rows: list[DatasetRow]) -> None:
+    def set_rows(self, rows: list[Any]) -> None:
         self.rows = list(rows)
 
     async def execute(self, stmt: Any) -> Any:

@@ -19,6 +19,7 @@ from datacrawlr.connectors.base import RawDataset
 from datacrawlr.db.repositories.dataset import DatasetRepository
 from datacrawlr.db.session import get_sessionmaker
 from datacrawlr.normalization.pipeline import NormalizationPipeline
+from datacrawlr.normalization.relationships import RelationshipResolver
 from datacrawlr.tasks._lifecycle import task_lifecycle
 from datacrawlr.tasks.celery_app import app
 from datacrawlr.utils.logger import get_logger
@@ -75,8 +76,25 @@ async def _normalize_inner(
     canonical = result.dataset
     sm = get_sessionmaker()
     repo = DatasetRepository()
+    relationships = 0
     async with sm() as session:
         row, was_created = await repo.upsert_by_source(session, canonical)
+        # Resolve structural references (DOI lineage, citations) into the
+        # ``dataset_relationships`` table. Resolution runs *before* the
+        # commit so all writes land atomically.
+        try:
+            relationships = await RelationshipResolver().resolve(
+                session, canonical, row.id
+            )
+        except Exception as exc:
+            # Resolution is best-effort — never block a successful normalize
+            # on graph-side bookkeeping.
+            log.warning(
+                "relationship_resolve_failed",
+                slug=canonical.slug,
+                dataset_id=str(row.id),
+                error=str(exc),
+            )
         await session.commit()
         dataset_id = row.id
 
@@ -96,6 +114,7 @@ async def _normalize_inner(
         dataset_id=str(dataset_id),
         was_created=was_created,
         quality=canonical.metadata_quality_score,
+        relationships=relationships,
         warnings=sum(1 for i in result.issues if i.severity == "warning"),
     )
     return {
@@ -105,6 +124,7 @@ async def _normalize_inner(
         "source_native_id": raw.source_native_id,
         "source_platform": source_platform,
         "quality": canonical.metadata_quality_score,
+        "relationships": relationships,
         "warnings": [i.model_dump() for i in result.issues if i.severity == "warning"],
     }
 
