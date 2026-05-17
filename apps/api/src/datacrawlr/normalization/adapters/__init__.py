@@ -7,7 +7,12 @@ adapters need to be added to the import list below.
 
 # Register concrete adapters by importing them. Order doesn't matter — each
 # module calls ``register_adapter`` at import time.
-from datacrawlr.normalization.adapters import huggingface, openml, zenodo  # noqa: F401
+from datacrawlr.normalization.adapters import (  # noqa: F401
+    huggingface,
+    kaggle,
+    openml,
+    zenodo,
+)
 from datacrawlr.normalization.adapters._registry import (
     AdapterFn,
     dispatch,

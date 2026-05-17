@@ -46,6 +46,14 @@ SOURCES: list[dict[str, Any]] = [
         "rate_limit_rps": 1.0,  # 60/min anonymous
         "config": {"q": "type:dataset", "sort": "mostrecent"},
     },
+    {
+        "name": "kaggle",
+        "platform": SourcePlatform.KAGGLE,
+        "base_url": "https://www.kaggle.com/api/v1",
+        "refresh_cadence_seconds": 21_600,  # 6 hours
+        "rate_limit_rps": 1.0,
+        "config": {"sort_by": "hottest"},
+    },
 ]
 
 
