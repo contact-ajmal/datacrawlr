@@ -81,6 +81,15 @@ class Settings(BaseSettings):
         ),
     )
 
+    # --- Admin auth --------------------------------------------------------
+    # When empty, the entire /admin sub-tree is disabled (every request gets
+    # 403). Generate a strong value with `python -c "import secrets;
+    # print(secrets.token_urlsafe(32))"` and set it in `.env.local`.
+    admin_api_key: str = Field(
+        default="",
+        description="Required value of the X-Admin-Key header on /admin endpoints.",
+    )
+
     # --- CORS --------------------------------------------------------------
     # ``NoDecode`` keeps pydantic-settings from JSON-parsing the env value;
     # the validator below splits a plain comma-separated string instead.
