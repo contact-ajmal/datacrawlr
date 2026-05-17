@@ -666,5 +666,151 @@ async def _generate_summaries(
     )
 
 
+# ---------------------------------------------------------------------------
+# rebuild-relationships
+# ---------------------------------------------------------------------------
+
+
+@app.command("rebuild-relationships")
+def rebuild_relationships_cmd(
+    include_similarity: bool = typer.Option(
+        True,
+        "--similarity/--no-similarity",
+        help="Also emit vector-similarity edges (default on).",
+    ),
+    similarity_top_k: int = typer.Option(
+        10,
+        "--top-k",
+        min=1,
+        max=100,
+        help="Neighbours per dataset for vector-similarity edges.",
+    ),
+    similarity_threshold: float = typer.Option(
+        0.70,
+        "--threshold",
+        min=0.0,
+        max=1.0,
+        help="Cosine-similarity floor for similarity edges.",
+    ),
+    batch_size: int = typer.Option(
+        100,
+        "--batch-size",
+        "-b",
+        min=1,
+        help="Datasets per commit. Smaller values keep memory low.",
+    ),
+    limit: int | None = typer.Option(
+        None,
+        "--limit",
+        help="Stop after processing this many datasets (testing).",
+    ),
+) -> None:
+    """Backfill the ``dataset_relationships`` table across every existing row.
+
+    Re-runs the DOI-based :class:`RelationshipResolver` on every dataset
+    and, unless ``--no-similarity`` is passed, also writes top-K cosine
+    neighbours as :class:`EdgeKind.SIMILAR` edges. Idempotent — repeat
+    runs only upgrade weights or add edges that didn't exist before.
+    """
+    asyncio.run(
+        _rebuild_relationships(
+            include_similarity=include_similarity,
+            similarity_top_k=similarity_top_k,
+            similarity_threshold=similarity_threshold,
+            batch_size=batch_size,
+            limit=limit,
+        )
+    )
+
+
+async def _rebuild_relationships(
+    *,
+    include_similarity: bool,
+    similarity_top_k: int,
+    similarity_threshold: float,
+    batch_size: int,
+    limit: int | None,
+) -> None:
+    from sqlalchemy import func, select
+
+    from datacrawlr.models.dataset import Dataset
+    from datacrawlr.models.orm import DatasetRow
+    from datacrawlr.normalization.relationships import RelationshipResolver
+    from datacrawlr.normalization.similarity import SimilarityResolver
+
+    sm = get_sessionmaker()
+    doi_resolver = RelationshipResolver()
+    sim_resolver = (
+        SimilarityResolver(
+            top_k=similarity_top_k,
+            threshold=similarity_threshold,
+        )
+        if include_similarity
+        else None
+    )
+
+    async with sm() as session:
+        total = (
+            await session.execute(select(func.count()).select_from(DatasetRow))
+        ).scalar_one()
+
+    if total == 0:
+        console.print("[green]no datasets to process.[/]")
+        return
+
+    sim_block = (
+        f", top_k={similarity_top_k}, threshold={similarity_threshold}"
+        if include_similarity
+        else ""
+    )
+    limit_block = f", limit={limit}" if limit else ""
+    console.print(
+        f"Rebuilding relationships across [bold]{total}[/] dataset(s) "
+        f"(similarity={'on' if include_similarity else 'off'}"
+        f"{sim_block}, batch_size={batch_size}{limit_block})"
+    )
+
+    processed = 0
+    doi_edges = 0
+    sim_edges = 0
+    last_id: Any = None
+
+    while True:
+        async with sm() as session:
+            stmt = select(DatasetRow).order_by(DatasetRow.id).limit(batch_size)
+            if last_id is not None:
+                stmt = stmt.where(DatasetRow.id > last_id)
+            rows = list((await session.execute(stmt)).scalars().all())
+            if not rows:
+                break
+
+            for row in rows:
+                if limit is not None and processed >= limit:
+                    break
+                canonical = Dataset.model_validate(row, from_attributes=True)
+                try:
+                    doi_edges += await doi_resolver.resolve(session, canonical, row.id)
+                except Exception as exc:
+                    console.print(f"[yellow]doi resolve failed for {row.slug}: {exc}[/]")
+                if sim_resolver is not None and row.embedding is not None:
+                    try:
+                        sim_edges += await sim_resolver.resolve(session, row.id)
+                    except Exception as exc:
+                        console.print(
+                            f"[yellow]similarity resolve failed for {row.slug}: {exc}[/]"
+                        )
+                processed += 1
+
+            await session.commit()
+            last_id = rows[-1].id
+
+        if limit is not None and processed >= limit:
+            break
+
+    console.print(
+        f"[green]done.[/] processed={processed} doi_edges={doi_edges} sim_edges={sim_edges}"
+    )
+
+
 if __name__ == "__main__":  # pragma: no cover
     app()
