@@ -5,6 +5,9 @@ export type Modality =
   | "video"
   | "tabular"
   | "multimodal"
+  | "graph"
+  | "time_series"
+  | "other"
 
 export type SourceProvider =
   | "huggingface"

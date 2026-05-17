@@ -20,6 +20,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from datacrawlr import __version__ as app_version
 from datacrawlr.api.routers import (
     admin,
+    collections,
     datasets,
     graph,
     health,
@@ -155,6 +156,8 @@ def create_app() -> FastAPI:
     v1.include_router(graph.router)
     v1.include_router(sources.router)
     v1.include_router(stats.router)
+    v1.include_router(collections.router)
+    v1.include_router(collections.curators_router)
     v1.include_router(admin.router)
     _install_admin_openapi_security(v1)
     app.mount("/v1", v1)

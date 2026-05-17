@@ -96,24 +96,33 @@ export async function getStats(): Promise<PublicStats | null> {
 }
 
 // --------------------------------------------------------------------------
-// Collections + curators — mock-only for now. No API endpoint yet.
+// Collections + curators — backed by the live API as of Phase 7.x.
+// The `useMock` toggle still routes through the fixtures so the UI works
+// without a backend (and we don't lose the marketing-page snapshots used
+// in screenshots).
 // --------------------------------------------------------------------------
 
 export async function getCollections(): Promise<Collection[]> {
-  return mock.getCollections()
+  if (useMock) return mock.getCollections()
+  return api.getCollections()
 }
 
 export async function getCollectionBySlug(
   slug: string
 ): Promise<Collection | null> {
-  return mock.getCollectionBySlug(slug)
+  if (useMock) return mock.getCollectionBySlug(slug)
+  return api.getCollectionBySlug(slug)
 }
 
 export async function getCollectionsByCurator(
   curatorId: string,
   excludeSlug?: string
 ): Promise<Collection[]> {
-  return mock.getCollectionsByCurator(curatorId, excludeSlug)
+  if (useMock) return mock.getCollectionsByCurator(curatorId, excludeSlug)
+  return api.getCollectionsByCurator(curatorId, excludeSlug)
 }
 
+// Legacy synchronous exports — only used by mock-driven surfaces.
+// Server components hitting the live API should call `await getCollections()`
+// instead so the per-request cache + revalidation kick in.
 export { collections, curators } from "./mock-data"

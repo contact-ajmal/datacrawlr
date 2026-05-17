@@ -376,6 +376,81 @@ class DatasetRelationshipRow(UUIDPrimaryKeyMixin, Base):
     )
 
 
+class CuratorRow(UUIDPrimaryKeyMixin, TimestampMixin, Base):
+    """One human collection-author shown on the marketing pages.
+
+    Curators are first-class entities the operator manages directly —
+    the front-end shows a portrait + bio next to each collection. We
+    keep the avatar as a free-form URL string so the operator can drop
+    in a CDN link without owning the asset pipeline.
+    """
+
+    __tablename__ = "curators"
+
+    name: Mapped[str] = mapped_column(String(255), nullable=False)
+    slug: Mapped[str] = mapped_column(String(255), nullable=False, unique=True)
+    bio: Mapped[str] = mapped_column(Text, nullable=False, default="", server_default="")
+    avatar_url: Mapped[str | None] = mapped_column(Text, nullable=True)
+
+    __table_args__ = (Index("ix_curators_slug", "slug"),)
+
+
+class CollectionRow(UUIDPrimaryKeyMixin, TimestampMixin, Base):
+    """A curator-authored selection of datasets shown under /collections.
+
+    The selection itself lives in :class:`CollectionDatasetRow` so we can
+    keep an explicit ordering — collections care about narrative flow,
+    not insertion order or popularity.
+    """
+
+    __tablename__ = "collections"
+
+    slug: Mapped[str] = mapped_column(String(255), nullable=False, unique=True)
+    title: Mapped[str] = mapped_column(String(512), nullable=False)
+    description: Mapped[str] = mapped_column(Text, nullable=False)
+    tag: Mapped[str] = mapped_column(String(64), nullable=False, default="", server_default="")
+    note: Mapped[str] = mapped_column(Text, nullable=False, default="", server_default="")
+    curator_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("curators.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+
+    __table_args__ = (
+        Index("ix_collections_slug", "slug"),
+        Index("ix_collections_curator_id", "curator_id"),
+        Index("ix_collections_tag", "tag"),
+    )
+
+
+class CollectionDatasetRow(UUIDPrimaryKeyMixin, Base):
+    """Ordered M:N join between a collection and its datasets.
+
+    ``position`` is an explicit integer so the curator's chosen sequence
+    survives re-saves; lower numbers render first.
+    """
+
+    __tablename__ = "collection_datasets"
+
+    collection_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("collections.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    dataset_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("datasets.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    position: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")
+
+    __table_args__ = (
+        UniqueConstraint("collection_id", "dataset_id", name="uq_collection_dataset"),
+        Index("ix_collection_datasets_collection", "collection_id"),
+        Index("ix_collection_datasets_dataset", "dataset_id"),
+    )
+
+
 class TakedownRow(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     """Compliance: source-requested removal records."""
 
@@ -400,7 +475,10 @@ class TakedownRow(UUIDPrimaryKeyMixin, TimestampMixin, Base):
 
 __all__ = [
     "EMBEDDING_DIM",
+    "CollectionDatasetRow",
+    "CollectionRow",
     "CrawlLogRow",
+    "CuratorRow",
     "DatasetRelationshipRow",
     "DatasetRow",
     "DatasetSourceLink",

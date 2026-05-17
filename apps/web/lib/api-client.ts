@@ -21,6 +21,8 @@
 import { cache } from "react"
 
 import type {
+  Collection,
+  Curator,
   Dataset,
   GraphEdge,
   GraphNode,
@@ -44,6 +46,7 @@ const REVALIDATE = {
   related: 60,
   list: 300,
   stats: 600,
+  collection: 300,
 } as const
 
 export interface PublicStats {
@@ -158,3 +161,64 @@ export const getDatasets = cache(async (limit = 100): Promise<Dataset[]> => {
 export const getStats = cache(async (): Promise<PublicStats | null> => {
   return apiFetch<PublicStats>(`/stats`, REVALIDATE.stats)
 })
+
+// --------------------------------------------------------------------------
+// Collections + curators
+//
+// The backend response embeds the curator + hydrated datasets, plus a
+// flat `datasetSlugs` list for legacy callers. We pass the shape through
+// largely as-is; the canonical TS types diverged slightly (no
+// `datasetSlugs` field), so we trim that here.
+// --------------------------------------------------------------------------
+
+interface ApiCollection extends Omit<Collection, "curator" | "datasetSlugs"> {
+  curator: Curator
+  datasetSlugs: string[]
+  datasets: Dataset[]
+}
+
+function fromApiCollection(c: ApiCollection): Collection {
+  return {
+    id: c.id,
+    slug: c.slug,
+    title: c.title,
+    description: c.description,
+    curator: c.curator,
+    tag: c.tag,
+    datasetSlugs: c.datasetSlugs ?? c.datasets.map((d) => d.slug),
+    createdAt: c.createdAt,
+    updatedAt: c.updatedAt,
+    note: c.note,
+  }
+}
+
+export const getCollections = cache(async (): Promise<Collection[]> => {
+  const data = await apiFetch<ApiCollection[]>(`/collections/`, REVALIDATE.collection)
+  return (data ?? []).map(fromApiCollection)
+})
+
+export const getCollectionBySlug = cache(
+  async (slug: string): Promise<Collection | null> => {
+    const data = await apiFetch<ApiCollection>(
+      `/collections/${encodeURIComponent(slug)}`,
+      REVALIDATE.collection
+    )
+    return data ? fromApiCollection(data) : null
+  }
+)
+
+export const getCollectionsByCurator = cache(
+  async (curatorId: string, excludeSlug?: string): Promise<Collection[]> => {
+    // The backend addresses curators by slug; the frontend mock model
+    // uses an opaque id. We pass whatever the caller provides through —
+    // when seeded from `seed_collections`, the curator slug is what
+    // ends up rendered as `id` in CuratorResponse, so the two coincide.
+    const params = new URLSearchParams()
+    if (excludeSlug) params.set("excludeSlug", excludeSlug)
+    const data = await apiFetch<ApiCollection[]>(
+      `/curators/${encodeURIComponent(curatorId)}/collections?${params}`,
+      REVALIDATE.collection
+    )
+    return (data ?? []).map(fromApiCollection)
+  }
+)

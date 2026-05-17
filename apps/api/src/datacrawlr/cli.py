@@ -812,5 +812,33 @@ async def _rebuild_relationships(
     )
 
 
+# ---------------------------------------------------------------------------
+# seed-collections
+# ---------------------------------------------------------------------------
+
+
+@app.command("seed-collections")
+def seed_collections_cmd() -> None:
+    """Upsert curators + collections, repopulating each from live data.
+
+    Idempotent. Run after a fresh deploy or after a big crawl when you
+    want collection dataset lists to reflect the latest popularity ranks.
+    """
+    asyncio.run(_seed_collections())
+
+
+async def _seed_collections() -> None:
+    from datacrawlr.seed_collections import seed
+
+    sm = get_sessionmaker()
+    async with sm() as session:
+        result = await seed(session)
+    console.print(
+        f"[green]done.[/] curators={result['curators']} "
+        f"collections={result['collections']} "
+        f"datasets_attached={result['datasets']}"
+    )
+
+
 if __name__ == "__main__":  # pragma: no cover
     app()
