@@ -8,10 +8,11 @@ import { SectionFade } from "@/components/marketing/SectionFade"
 import { StatsStrip } from "@/components/marketing/StatsStrip"
 import { TrendingRail } from "@/components/marketing/TrendingRail"
 import {
-  datasets,
+  getDatasets,
   getRecentlyUpdated,
+  getStats,
   getTrendingDatasets,
-} from "@/lib/mock-data"
+} from "@/lib/data"
 
 export const metadata: Metadata = {
   title: { absolute: "Datacrawlr — The dataset intelligence layer" },
@@ -27,14 +28,19 @@ export const metadata: Metadata = {
   },
 }
 
-export default function Home() {
-  const trending = getTrendingDatasets(8)
-  const recentlyUpdated = getRecentlyUpdated(3)
-  const underrated = datasets
+export default async function Home() {
+  const [trending, recentlyUpdated, pool, stats] = await Promise.all([
+    getTrendingDatasets(8),
+    getRecentlyUpdated(3),
+    getDatasets(200),
+    getStats().catch(() => null),
+  ])
+  const underrated = pool
     .filter((d) => d.quality > 70 && d.popularity < 40)
     .slice(0, 3)
-  const fromPapers = datasets
-    .filter((d) => d.sources.some((s) => s.provider === "paper"))
+  const paperLike = new Set(["paper", "arxiv", "zenodo"])
+  const fromPapers = pool
+    .filter((d) => d.sources.some((s) => paperLike.has(String(s.provider))))
     .sort((a, b) => +new Date(b.lastUpdated) - +new Date(a.lastUpdated))
     .slice(0, 3)
 
@@ -42,7 +48,7 @@ export default function Home() {
     <main id="main">
       <Hero />
       <SectionFade>
-        <StatsStrip />
+        <StatsStrip stats={stats} />
       </SectionFade>
       <SectionFade>
         <FeaturedCategories />

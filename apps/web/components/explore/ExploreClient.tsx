@@ -1,6 +1,6 @@
 "use client"
 
-import { useMemo, useRef, useState } from "react"
+import { useEffect, useMemo, useRef, useState } from "react"
 import { useSearchParams } from "next/navigation"
 import { ChevronLeft, ChevronRight } from "lucide-react"
 
@@ -17,8 +17,8 @@ import { OnboardingTour } from "@/components/explore/OnboardingTour"
 import { SearchOverlay } from "@/components/explore/SearchOverlay"
 import { Button } from "@/components/ui/button"
 import { useMediaQuery } from "@/hooks/use-media-query"
-import { datasets, edges as allEdges, getGraph } from "@/lib/mock-data"
-import type { GraphEdge, Modality } from "@/lib/types"
+import { getDatasets, getGraph } from "@/lib/data"
+import type { Dataset, GraphEdge, GraphNode, Modality } from "@/lib/types"
 import { cn } from "@/lib/utils"
 
 const ALL_MODALITIES: Modality[] = [
@@ -54,7 +54,30 @@ export function ExploreClient() {
   const [highlightedSlugs, setHighlightedSlugs] = useState<string[]>([])
   const [railCollapsed, setRailCollapsed] = useState(false)
 
-  const fullGraph = useMemo(() => getGraph(), [])
+  const [fullGraph, setFullGraph] = useState<{
+    nodes: GraphNode[]
+    edges: GraphEdge[]
+  }>({ nodes: [], edges: [] })
+  const [datasets, setDatasets] = useState<Dataset[]>([])
+
+  useEffect(() => {
+    let active = true
+    Promise.all([getGraph(), getDatasets(500)])
+      .then(([g, ds]) => {
+        if (!active) return
+        setFullGraph(g)
+        setDatasets(ds)
+      })
+      .catch(() => {
+        if (!active) return
+        setFullGraph({ nodes: [], edges: [] })
+        setDatasets([])
+      })
+    return () => {
+      active = false
+    }
+  }, [])
+
 
   const filteredNodes = useMemo(
     () => fullGraph.nodes.filter((n) => enabledModalities.has(n.modality)),
@@ -102,7 +125,7 @@ export function ExploreClient() {
       })
     }
     return m
-  }, [])
+  }, [datasets])
 
   const connections = useMemo(() => {
     if (!selectedSlug) return []
@@ -114,7 +137,7 @@ export function ExploreClient() {
       kind: GraphEdge["kind"]
       weight: number
     }[] = []
-    for (const e of allEdges) {
+    for (const e of fullGraph.edges) {
       if (!enabledEdgeKinds.has(e.kind)) continue
       const otherId =
         e.source === selected.id
@@ -133,7 +156,7 @@ export function ExploreClient() {
       })
     }
     return out.sort((a, b) => b.weight - a.weight)
-  }, [selectedSlug, enabledEdgeKinds, visibleIdSet])
+  }, [selectedSlug, enabledEdgeKinds, visibleIdSet, datasets, fullGraph.edges])
 
   const toggleModality = (m: Modality) => {
     setEnabledModalities((curr) => {

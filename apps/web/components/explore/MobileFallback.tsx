@@ -1,15 +1,30 @@
 "use client"
 
+import { useEffect, useState } from "react"
 import Link from "next/link"
 
 import { Badge } from "@/components/ui/badge"
-import { datasets } from "@/lib/mock-data"
+import { getDatasets } from "@/lib/data"
 import { MODALITY_SWATCH } from "@/lib/modality-colors"
+import type { Dataset } from "@/lib/types"
 
 export function MobileFallback() {
-  const sorted = datasets
-    .slice()
-    .sort((a, b) => b.popularity - a.popularity)
+  const [sorted, setSorted] = useState<Dataset[]>([])
+
+  useEffect(() => {
+    let active = true
+    getDatasets(200)
+      .then((rows) => {
+        if (!active) return
+        setSorted(rows.slice().sort((a, b) => b.popularity - a.popularity))
+      })
+      .catch(() => {
+        if (active) setSorted([])
+      })
+    return () => {
+      active = false
+    }
+  }, [])
 
   return (
     <div className="bg-base min-h-[calc(100vh-56px)]">

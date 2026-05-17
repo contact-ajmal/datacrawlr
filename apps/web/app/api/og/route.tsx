@@ -1,6 +1,6 @@
 import { ImageResponse } from "next/og"
 
-import { getDatasetBySlug } from "@/lib/mock-data"
+import { getDatasetBySlug } from "@/lib/data"
 import type { Dataset } from "@/lib/types"
 import { formatBytes, formatNumber } from "@/lib/utils"
 
@@ -14,7 +14,7 @@ export async function GET(request: Request) {
   const slug = searchParams.get("slug")
 
   if (slug && type !== "homepage") {
-    const dataset = getDatasetBySlug(slug)
+    const dataset = await getDatasetBySlug(slug)
     if (dataset) {
       return new ImageResponse(<DatasetOG dataset={dataset} />, SIZE)
     }

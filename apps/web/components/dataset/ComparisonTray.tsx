@@ -7,8 +7,9 @@ import { GitCompare, X } from "lucide-react"
 
 import { Button } from "@/components/ui/button"
 import { MODALITY_ICONS } from "@/lib/modality-icons"
-import { getDatasetBySlug } from "@/lib/mock-data"
+import { getDatasetBySlug } from "@/lib/data"
 import { useComparison } from "@/lib/stores/comparison"
+import type { Dataset } from "@/lib/types"
 
 export function ComparisonTray() {
   const ids = useComparison((s) => s.ids)
@@ -19,11 +20,22 @@ export function ComparisonTray() {
   const [mounted, setMounted] = useState(false)
   useEffect(() => setMounted(true), [])
 
-  if (!mounted) return null
+  const [datasets, setDatasets] = useState<Dataset[]>([])
+  useEffect(() => {
+    let active = true
+    Promise.all(ids.map((slug) => getDatasetBySlug(slug)))
+      .then((rows) => {
+        if (active) setDatasets(rows.filter((d): d is Dataset => d !== null))
+      })
+      .catch(() => {
+        if (active) setDatasets([])
+      })
+    return () => {
+      active = false
+    }
+  }, [ids])
 
-  const datasets = ids
-    .map((slug) => getDatasetBySlug(slug))
-    .filter((d): d is NonNullable<ReturnType<typeof getDatasetBySlug>> => d !== null)
+  if (!mounted) return null
 
   return (
     <AnimatePresence>

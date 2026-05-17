@@ -1,13 +1,14 @@
 "use client"
 
+import { useEffect, useState } from "react"
 import Link from "next/link"
 import { ArrowUpRight, ChevronLeft } from "lucide-react"
 
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
+import { getDatasetBySlug } from "@/lib/data"
 import { MODALITY_SWATCH } from "@/lib/modality-colors"
-import { getDatasetBySlug } from "@/lib/mock-data"
-import type { GraphEdge } from "@/lib/types"
+import type { Dataset, GraphEdge } from "@/lib/types"
 import { formatBytes, formatNumber } from "@/lib/utils"
 
 interface Connection {
@@ -35,7 +36,33 @@ export function NodeDetailPanel({
   connections,
   onBack,
 }: NodeDetailPanelProps) {
-  const dataset = getDatasetBySlug(slug)
+  const [dataset, setDataset] = useState<Dataset | null>(null)
+  const [loading, setLoading] = useState(true)
+
+  useEffect(() => {
+    let active = true
+    setLoading(true)
+    getDatasetBySlug(slug)
+      .then((d) => {
+        if (!active) return
+        setDataset(d)
+        setLoading(false)
+      })
+      .catch(() => {
+        if (!active) return
+        setDataset(null)
+        setLoading(false)
+      })
+    return () => {
+      active = false
+    }
+  }, [slug])
+
+  if (loading) {
+    return (
+      <div className="text-tertiary text-caption">Loading dataset…</div>
+    )
+  }
   if (!dataset) {
     return (
       <div className="text-tertiary text-caption">

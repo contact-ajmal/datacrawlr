@@ -10,7 +10,7 @@ import {
   getCollectionBySlug,
   getCollectionsByCurator,
   getDatasetBySlug,
-} from "@/lib/mock-data"
+} from "@/lib/data"
 import { gradientForId } from "@/lib/collection-gradients"
 import type { Dataset } from "@/lib/types"
 import { formatRelativeTime } from "@/lib/utils"
@@ -27,7 +27,7 @@ export async function generateMetadata({
   params,
 }: CollectionPageProps): Promise<Metadata> {
   const { slug } = await params
-  const c = getCollectionBySlug(slug)
+  const c = await getCollectionBySlug(slug)
   if (!c) return { title: "Collection not found" }
   return {
     title: c.title,
@@ -41,14 +41,17 @@ export async function generateMetadata({
 
 export default async function CollectionPage({ params }: CollectionPageProps) {
   const { slug } = await params
-  const collection = getCollectionBySlug(slug)
+  const collection = await getCollectionBySlug(slug)
   if (!collection) notFound()
 
-  const datasets: Dataset[] = collection.datasetSlugs
-    .map((s) => getDatasetBySlug(s))
-    .filter((d): d is Dataset => d !== null)
+  const datasets: Dataset[] = (
+    await Promise.all(collection.datasetSlugs.map((s) => getDatasetBySlug(s)))
+  ).filter((d): d is Dataset => d !== null)
 
-  const related = getCollectionsByCurator(collection.curator.id, collection.slug)
+  const related = await getCollectionsByCurator(
+    collection.curator.id,
+    collection.slug
+  )
 
   return (
     <main id="main">

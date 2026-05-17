@@ -25,15 +25,14 @@ import {
   CommandItem,
   CommandList,
 } from "@/components/ui/command"
+import { getTrendingDatasets } from "@/lib/data"
 import { MODALITY_ICONS } from "@/lib/modality-icons"
-import { getTrendingDatasets } from "@/lib/mock-data"
 import { useCommandPalette } from "@/lib/stores/command-palette"
 import {
   getRecentSearches,
   pushRecentSearch,
 } from "@/lib/storage/recent-searches"
-
-const TRENDING = getTrendingDatasets(4)
+import type { Dataset } from "@/lib/types"
 
 export function CommandPalette() {
   const isOpen = useCommandPalette((s) => s.isOpen)
@@ -42,6 +41,7 @@ export function CommandPalette() {
   const { resolvedTheme, setTheme } = useTheme()
   const [search, setSearch] = useState("")
   const [recent, setRecent] = useState<string[]>([])
+  const [trending, setTrending] = useState<Dataset[]>([])
 
   useEffect(() => {
     if (isOpen) {
@@ -49,6 +49,20 @@ export function CommandPalette() {
       setRecent(getRecentSearches())
     }
   }, [isOpen])
+
+  useEffect(() => {
+    let active = true
+    getTrendingDatasets(4)
+      .then((rows) => {
+        if (active) setTrending(rows)
+      })
+      .catch(() => {
+        if (active) setTrending([])
+      })
+    return () => {
+      active = false
+    }
+  }, [])
 
   const isDark = resolvedTheme === "dark"
 
@@ -126,7 +140,7 @@ export function CommandPalette() {
                 heading="Suggestions"
                 className="text-tertiary [&_[cmdk-group-heading]]:text-tertiary [&_[cmdk-group-heading]]:font-mono [&_[cmdk-group-heading]]:text-micro [&_[cmdk-group-heading]]:uppercase [&_[cmdk-group-heading]]:tracking-wider"
               >
-                {TRENDING.map((ds) => {
+                {trending.map((ds) => {
                   const Icon = MODALITY_ICONS[ds.modality]
                   return (
                     <CommandItem

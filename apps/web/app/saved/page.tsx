@@ -18,18 +18,29 @@ export default function SavedPage() {
   const remove = useSaved((s) => s.remove)
   const clear = useSaved((s) => s.clear)
   const [mounted, setMounted] = useState(false)
+  const [datasets, setDatasets] = useState<Dataset[]>([])
 
   useEffect(() => setMounted(true), [])
+
+  useEffect(() => {
+    let active = true
+    Promise.all(ids.map((slug) => getDatasetBySlug(slug)))
+      .then((rows) => {
+        if (active) setDatasets(rows.filter((d): d is Dataset => d !== null))
+      })
+      .catch(() => {
+        if (active) setDatasets([])
+      })
+    return () => {
+      active = false
+    }
+  }, [ids])
 
   if (!mounted) {
     return (
       <main id="main" className="mx-auto max-w-7xl px-4 py-12 md:px-6" />
     )
   }
-
-  const datasets = ids
-    .map((slug) => getDatasetBySlug(slug))
-    .filter((d): d is Dataset => d !== null)
 
   if (datasets.length === 0) {
     return (

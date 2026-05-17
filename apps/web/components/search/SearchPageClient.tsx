@@ -1,6 +1,6 @@
 "use client"
 
-import { useMemo, useState } from "react"
+import { useEffect, useMemo, useState } from "react"
 import { useRouter } from "next/navigation"
 import { Compass, SearchX } from "lucide-react"
 
@@ -22,7 +22,7 @@ import {
   SheetHeader,
   SheetTitle,
 } from "@/components/ui/sheet"
-import { searchDatasets } from "@/lib/mock-data"
+import { searchDatasets } from "@/lib/data"
 import {
   toSearchFilters,
   useSearchFilters,
@@ -45,22 +45,34 @@ export function SearchPageClient({ query }: SearchPageClientProps) {
 
   const filterPayload = toSearchFilters(filters)
 
-  const results = useMemo(
-    () => sortResults(searchDatasets(query, filterPayload), sort),
+  const [rawResults, setRawResults] = useState<SearchResult[]>([])
+
+  useEffect(() => {
+    let active = true
+    searchDatasets(query, filterPayload)
+      .then((rows) => {
+        if (active) setRawResults(rows)
+      })
+      .catch(() => {
+        if (active) setRawResults([])
+      })
+    return () => {
+      active = false
+    }
     // filterPayload is recomputed each render but its content drives results
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [
-      query,
-      sort,
-      filters.modality,
-      filters.license,
-      filters.source,
-      filters.minSize,
-      filters.maxSize,
-      filters.minQuality,
-      filters.updatedWithin,
-    ]
-  )
+  }, [
+    query,
+    filters.modality,
+    filters.license,
+    filters.source,
+    filters.minSize,
+    filters.maxSize,
+    filters.minQuality,
+    filters.updatedWithin,
+  ])
+
+  const results = useMemo(() => sortResults(rawResults, sort), [rawResults, sort])
 
   const synthesis = useMemo(() => buildSynthesis(query, results), [query, results])
 

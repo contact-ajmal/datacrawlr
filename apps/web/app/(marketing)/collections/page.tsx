@@ -1,7 +1,7 @@
 import type { Metadata } from "next"
 
 import { CollectionCard } from "@/components/collections/CollectionCard"
-import { getCollections } from "@/lib/mock-data"
+import { getCollections } from "@/lib/data"
 
 export const metadata: Metadata = {
   title: "Collections",
@@ -14,8 +14,8 @@ export const metadata: Metadata = {
   },
 }
 
-export default function CollectionsIndexPage() {
-  const collections = getCollections()
+export default async function CollectionsIndexPage() {
+  const collections = await getCollections()
   return (
     <main id="main">
       <header className="border-subtle border-b py-20">

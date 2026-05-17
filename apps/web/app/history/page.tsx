@@ -22,21 +22,35 @@ export default function HistoryPage() {
   const entries = useHistory((s) => s.entries)
   const clear = useHistory((s) => s.clear)
   const [mounted, setMounted] = useState(false)
+  const [resolved, setResolved] = useState<ResolvedEntry[]>([])
 
   useEffect(() => setMounted(true), [])
+
+  useEffect(() => {
+    let active = true
+    Promise.all(
+      entries.map(async (e) => {
+        const dataset = await getDatasetBySlug(e.id).catch(() => null)
+        return dataset ? { dataset, viewedAt: e.viewedAt } : null
+      })
+    )
+      .then((rows) => {
+        if (active)
+          setResolved(rows.filter((x): x is ResolvedEntry => x !== null))
+      })
+      .catch(() => {
+        if (active) setResolved([])
+      })
+    return () => {
+      active = false
+    }
+  }, [entries])
 
   if (!mounted) {
     return (
       <main id="main" className="mx-auto max-w-7xl px-4 py-12 md:px-6" />
     )
   }
-
-  const resolved: ResolvedEntry[] = entries
-    .map((e) => {
-      const dataset = getDatasetBySlug(e.id)
-      return dataset ? { dataset, viewedAt: e.viewedAt } : null
-    })
-    .filter((x): x is ResolvedEntry => x !== null)
 
   if (resolved.length === 0) {
     return (

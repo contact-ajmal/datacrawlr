@@ -6,25 +6,28 @@ import { DatasetHero } from "@/components/dataset/DatasetHero"
 import { DatasetWarnings } from "@/components/dataset/DatasetWarnings"
 import { HistoryRecorder } from "@/components/dataset/HistoryRecorder"
 import { PageTransition } from "@/components/motion/PageTransition"
-import {
-  datasets,
-  getDatasetBySlug,
-  getRelatedDatasets,
-} from "@/lib/mock-data"
+import { getDatasetBySlug, getRelatedDatasets } from "@/lib/data"
+import { datasets as mockDatasets } from "@/lib/mock-data"
 
 interface DatasetPageProps {
   params: Promise<{ slug: string }>
 }
 
 export function generateStaticParams() {
-  return datasets.map((d) => ({ slug: d.slug }))
+  // Only pre-render mock slugs when running against fixtures. In API mode the
+  // dataset universe is much larger and not known at build time — let Next.js
+  // render those routes on demand.
+  if (process.env.NEXT_PUBLIC_USE_MOCK_DATA === "true") {
+    return mockDatasets.map((d) => ({ slug: d.slug }))
+  }
+  return []
 }
 
 export async function generateMetadata({
   params,
 }: DatasetPageProps): Promise<Metadata> {
   const { slug } = await params
-  const dataset = getDatasetBySlug(slug)
+  const dataset = await getDatasetBySlug(slug)
   if (!dataset) {
     return { title: "Dataset not found" }
   }
@@ -55,10 +58,10 @@ export async function generateMetadata({
 
 export default async function DatasetPage({ params }: DatasetPageProps) {
   const { slug } = await params
-  const dataset = getDatasetBySlug(slug)
+  const dataset = await getDatasetBySlug(slug)
   if (!dataset) notFound()
 
-  const related = getRelatedDatasets(slug, 3)
+  const related = await getRelatedDatasets(slug, 3)
 
   return (
     <PageTransition>
