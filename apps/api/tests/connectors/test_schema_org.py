@@ -84,9 +84,15 @@ def _make_transport(
     def handler(request: httpx.Request) -> httpx.Response:
         url = str(request.url)
         if url == sitemap_url:
-            return httpx.Response(200, text=sitemap_body, headers={"content-type": "application/xml"})
+            return httpx.Response(
+                200,
+                text=sitemap_body,
+                headers={"content-type": "application/xml"},
+            )
         if url in pages:
-            return httpx.Response(200, text=pages[url], headers={"content-type": "text/html"})
+            return httpx.Response(
+                200, text=pages[url], headers={"content-type": "text/html"}
+            )
         return httpx.Response(404, text="not found")
 
     return httpx.MockTransport(handler)

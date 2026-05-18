@@ -21,6 +21,19 @@ def apply_schedule() -> None:
                 "schedule": crontab(minute="*/15"),
                 "options": {"expires": 600},
             },
+            # Phase 10.2: weekly DOI citation-graph expansion. Sunday
+            # 02:00 UTC is the lowest-traffic slot for most upstream
+            # sources, so the DOI follow-through hits them off-peak.
+            "citation-graph-expand": {
+                "task": "discover.expand_citation_graph",
+                "schedule": crontab(day_of_week=0, hour=2, minute=0),
+                "kwargs": {
+                    "seed_dataset_id": None,
+                    "depth": 1,
+                    "max_expansions": 200,
+                },
+                "options": {"expires": 21_600},  # 6h — don't re-fire if it backs up
+            },
         }
     )
 

@@ -840,5 +840,53 @@ async def _seed_collections() -> None:
     )
 
 
+# ---------------------------------------------------------------------------
+# discover
+# ---------------------------------------------------------------------------
+
+
+@app.command("discover")
+def discover_cmd(
+    doi: str = typer.Option(
+        ...,
+        "--doi",
+        help="Seed DOI (e.g. 10.5281/zenodo.1234) to expand from.",
+    ),
+    depth: int = typer.Option(
+        1,
+        "--depth",
+        min=1,
+        max=4,
+        help="BFS depth — how many hops to follow.",
+    ),
+    max_expansions: int = typer.Option(
+        50,
+        "--max-expansions",
+        min=1,
+        max=1000,
+        help="Total cap on resolved datasets per run.",
+    ),
+) -> None:
+    """Walk the DOI citation graph outward from a seed DOI.
+
+    The seed isn't required to already exist in our store — it's treated
+    as a hop-0 reference. Newly-discovered DOIs are resolved, normalized,
+    persisted, and connected to the seed via ``cites`` edges.
+    """
+    asyncio.run(_discover(doi=doi, depth=depth, max_expansions=max_expansions))
+
+
+async def _discover(*, doi: str, depth: int, max_expansions: int) -> None:
+    from datacrawlr.discovery.citation_graph import CitationGraph
+
+    walker = CitationGraph(max_expansions=max_expansions)
+    result = await walker.expand(seed_dois=[doi], depth=depth)
+    console.print(
+        f"[green]done.[/] seeds={result.seeds} resolved={result.resolved} "
+        f"persisted={result.persisted} edges={result.edges_written} "
+        f"skipped_known={result.skipped_already_known} failed={result.failed}"
+    )
+
+
 if __name__ == "__main__":  # pragma: no cover
     app()
