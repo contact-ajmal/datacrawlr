@@ -8,6 +8,8 @@ new connectors to the import block below alongside their module file.
 # Eager imports register concrete connectors via __init_subclass__.
 from datacrawlr.connectors import (  # noqa: F401
     ckan,
+    dataverse,
+    figshare,
     huggingface,
     kaggle,
     openml,

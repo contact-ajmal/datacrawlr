@@ -9,6 +9,8 @@ adapters need to be added to the import list below.
 # module calls ``register_adapter`` at import time.
 from datacrawlr.normalization.adapters import (  # noqa: F401
     ckan,
+    dataverse,
+    figshare,
     huggingface,
     kaggle,
     openml,

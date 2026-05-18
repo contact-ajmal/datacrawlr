@@ -106,6 +106,32 @@ SOURCES: list[dict[str, Any]] = [
             "portal_name": "london",
         },
     },
+    # ----- Figshare ------------------------------------------------------
+    # Public articles only; ``item_type=3`` restricts the list endpoint to
+    # datasets (vs figures/posters/etc).
+    {
+        "name": "figshare",
+        "platform": SourcePlatform.FIGSHARE,
+        "base_url": "https://api.figshare.com/v2",
+        "refresh_cadence_seconds": 21_600,  # 6h
+        "rate_limit_rps": 2.0,
+        "config": {},
+    },
+    # ----- Dataverse instances ------------------------------------------
+    # One :class:`DataverseConnector` class, many Dataverse installations.
+    # Slugs are namespaced by ``instance_name`` so two instances can have
+    # a ``replication-data`` dataset without colliding.
+    {
+        "name": "Harvard Dataverse",
+        "platform": SourcePlatform.DATAVERSE,
+        "base_url": "https://dataverse.harvard.edu",
+        "refresh_cadence_seconds": 86_400,  # daily
+        "rate_limit_rps": 1.0,
+        "config": {
+            "base_url": "https://dataverse.harvard.edu",
+            "instance_name": "harvard",
+        },
+    },
 ]
 
 
