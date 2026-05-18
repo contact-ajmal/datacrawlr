@@ -89,6 +89,22 @@ def build_search_query(
 def _build_filter_clauses(filters: SearchFilters) -> list[dict[str, Any]]:
     clauses: list[dict[str, Any]] = []
 
+    # Compliance: never surface RESTRICTED (takedown-approved) datasets
+    # in public search. Detail fetch still works — operators can audit
+    # via /v1/datasets/{slug} — but they're invisible to the search
+    # surface. We express this as a must_not on access_type=restricted
+    # via a top-level "bool" wrapper since terms-include semantics
+    # don't have a native "not" form.
+    clauses.append(
+        {
+            "bool": {
+                "must_not": [
+                    {"term": {"access_type": "restricted"}}
+                ]
+            }
+        }
+    )
+
     if filters.modality:
         clauses.append({"terms": {"modality": [m.value for m in filters.modality]}})
     if filters.license_type:

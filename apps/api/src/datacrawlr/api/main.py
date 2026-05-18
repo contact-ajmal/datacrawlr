@@ -27,6 +27,7 @@ from datacrawlr.api.routers import (
     search,
     sources,
     stats,
+    takedowns,
 )
 from datacrawlr.db.session import get_engine
 from datacrawlr.settings import get_settings
@@ -158,6 +159,8 @@ def create_app() -> FastAPI:
     v1.include_router(stats.router)
     v1.include_router(collections.router)
     v1.include_router(collections.curators_router)
+    v1.include_router(takedowns.takedowns_router)
+    v1.include_router(takedowns.transparency_router)
     v1.include_router(admin.router)
     _install_admin_openapi_security(v1)
     app.mount("/v1", v1)

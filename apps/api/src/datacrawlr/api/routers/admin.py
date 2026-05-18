@@ -32,6 +32,12 @@ from datacrawlr.api.schemas.admin import (
     TakedownResponse,
     TaskAckResponse,
 )
+from datacrawlr.api.schemas.compliance import (
+    LicenseFlagResponse,
+    TakedownDecisionRequest,
+    TakedownDetailResponse,
+    TakedownStatus,
+)
 from datacrawlr.db.repositories.dataset import DatasetRepository
 from datacrawlr.db.session import get_session
 from datacrawlr.models.enums import SourcePlatform
@@ -233,6 +239,171 @@ async def create_takedown(
     )
 
 
+@router.get(
+    "/takedowns",
+    response_model=list[TakedownDetailResponse],
+    response_model_by_alias=True,
+)
+async def list_takedowns(
+    status_filter: str | None = Query(None, alias="status"),
+    limit: int = Query(100, ge=1, le=500),
+    session: AsyncSession = Depends(get_session),
+) -> list[TakedownDetailResponse]:
+    """Operator triage view. Filter by status to focus on pending /
+    auto-flagged work."""
+    stmt = select(TakedownRow).order_by(TakedownRow.requested_at.desc()).limit(limit)
+    if status_filter:
+        stmt = stmt.where(TakedownRow.status == status_filter)
+    rows = list((await session.execute(stmt)).scalars().all())
+    # Hydrate the slug per-row from the dataset reference.
+    slug_by_id: dict[Any, str] = {}
+    dataset_ids = [r.dataset_id for r in rows if r.dataset_id is not None]
+    if dataset_ids:
+        slug_stmt = select(DatasetRow.id, DatasetRow.slug).where(
+            DatasetRow.id.in_(dataset_ids)
+        )
+        for ds_id, slug in (await session.execute(slug_stmt)).all():
+            slug_by_id[ds_id] = slug
+    return [_takedown_to_response(row, slug_by_id) for row in rows]
+
+
+@router.post(
+    "/takedowns/{takedown_id}/approve",
+    response_model=TakedownDetailResponse,
+    response_model_by_alias=True,
+)
+async def approve_takedown(
+    takedown_id: str,
+    decision: TakedownDecisionRequest = Body(...),
+    session: AsyncSession = Depends(get_session),
+) -> TakedownDetailResponse:
+    """Honour the takedown: flip the dataset to ``access_type=restricted``,
+    delete it from OpenSearch, mark the row resolved.
+
+    The canonical postgres row stays for the audit trail; only the
+    public-facing index gets pruned. ``GET /v1/datasets/{slug}`` will
+    still resolve but the search router filters out restricted rows
+    (see ``query_builder._build_filter_clauses``).
+    """
+    row = await _load_takedown(session, takedown_id)
+    now = datetime.now(UTC)
+
+    if row.dataset_id is not None:
+        dataset_row = await session.get(DatasetRow, row.dataset_id)
+        if dataset_row is not None:
+            from datacrawlr.models.enums import AccessType
+
+            dataset_row.access_type = AccessType.RESTRICTED
+            # Best-effort search delete. Failures are logged + ignored
+            # so the takedown still resolves — re-running the indexer
+            # later picks up the access_type and skips the doc.
+            try:
+                from datacrawlr.search.indexer import DatasetIndexer
+                from datacrawlr.search.opensearch_client import get_opensearch_client
+
+                indexer = DatasetIndexer(get_opensearch_client())
+                await indexer.delete_dataset(dataset_row.slug, refresh="true")
+            except Exception as exc:  # pragma: no cover — networked path
+                log.warning(
+                    "takedown_index_delete_failed",
+                    slug=dataset_row.slug,
+                    error=str(exc),
+                )
+
+    row.status = TakedownStatus.APPROVED.value
+    row.resolved_at = now
+    row.resolved_by = decision.resolved_by
+    if decision.notes:
+        row.notes = decision.notes
+    await session.commit()
+
+    log.info(
+        "admin_takedown_approved",
+        id=takedown_id,
+        resolved_by=decision.resolved_by,
+        dataset_id=str(row.dataset_id) if row.dataset_id else None,
+    )
+    slug_by_id = await _slug_lookup(session, [row.dataset_id] if row.dataset_id else [])
+    return _takedown_to_response(row, slug_by_id)
+
+
+@router.post(
+    "/takedowns/{takedown_id}/reject",
+    response_model=TakedownDetailResponse,
+    response_model_by_alias=True,
+)
+async def reject_takedown(
+    takedown_id: str,
+    decision: TakedownDecisionRequest = Body(...),
+    session: AsyncSession = Depends(get_session),
+) -> TakedownDetailResponse:
+    """Decline the takedown with an operator note."""
+    row = await _load_takedown(session, takedown_id)
+    row.status = TakedownStatus.REJECTED.value
+    row.resolved_at = datetime.now(UTC)
+    row.resolved_by = decision.resolved_by
+    if decision.notes:
+        row.notes = decision.notes
+    await session.commit()
+
+    log.info(
+        "admin_takedown_rejected",
+        id=takedown_id,
+        resolved_by=decision.resolved_by,
+    )
+    slug_by_id = await _slug_lookup(session, [row.dataset_id] if row.dataset_id else [])
+    return _takedown_to_response(row, slug_by_id)
+
+
+# --------------------------------------------------------------------------
+# License flags (auto-detected high-risk public datasets)
+# --------------------------------------------------------------------------
+
+
+@router.get(
+    "/license-flags",
+    response_model=list[LicenseFlagResponse],
+    response_model_by_alias=True,
+)
+async def list_license_flags(
+    status_filter: str = Query(
+        TakedownStatus.AUTO_FLAGGED.value, alias="status"
+    ),
+    limit: int = Query(100, ge=1, le=500),
+    session: AsyncSession = Depends(get_session),
+) -> list[LicenseFlagResponse]:
+    """Datasets the scanner has flagged as high-risk license violations.
+
+    These are stored in the same ``takedowns`` table with
+    ``reason_code='license_violation'`` and ``status='auto_flagged'``
+    so the operator's existing triage view shows them alongside
+    human-filed requests. The endpoint joins to the dataset row so the
+    response is renderable without a follow-up fetch.
+    """
+    stmt = (
+        select(TakedownRow, DatasetRow)
+        .join(DatasetRow, TakedownRow.dataset_id == DatasetRow.id)
+        .where(TakedownRow.reason_code == "license_violation")
+        .where(TakedownRow.status == status_filter)
+        .order_by(TakedownRow.requested_at.desc())
+        .limit(limit)
+    )
+    rows = (await session.execute(stmt)).all()
+    return [
+        LicenseFlagResponse(
+            id=str(takedown.id),
+            dataset_id=str(dataset.id),
+            slug=dataset.slug,
+            name=dataset.name,
+            risk_level=_extract_risk_level(dataset),
+            license=dataset.license,
+            flagged_at=takedown.requested_at,
+            status=takedown.status,
+        )
+        for takedown, dataset in rows
+    ]
+
+
 # --------------------------------------------------------------------------
 # Crawl logs
 # --------------------------------------------------------------------------
@@ -392,6 +563,67 @@ async def _celery_stats() -> CeleryStats:
     except Exception as exc:
         return CeleryStats(queue_depth=0, queue="celery", reachable=False, error=str(exc))
     return CeleryStats(queue_depth=depth, queue="celery", reachable=True)
+
+
+async def _load_takedown(session: AsyncSession, takedown_id: str) -> TakedownRow:
+    """Resolve + validate a takedown id; 404 if unknown."""
+    import uuid as _uuid
+
+    try:
+        as_uuid = _uuid.UUID(takedown_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail="Takedown not found") from exc
+    row = await session.get(TakedownRow, as_uuid)
+    if row is None:
+        raise HTTPException(status_code=404, detail="Takedown not found")
+    return row
+
+
+async def _slug_lookup(
+    session: AsyncSession, ids: list[Any]
+) -> dict[Any, str]:
+    """Fetch ``{dataset_id: slug}`` for a small list of ids."""
+    clean = [i for i in ids if i is not None]
+    if not clean:
+        return {}
+    stmt = select(DatasetRow.id, DatasetRow.slug).where(DatasetRow.id.in_(clean))
+    return {row[0]: row[1] for row in (await session.execute(stmt)).all()}
+
+
+def _takedown_to_response(
+    row: TakedownRow, slug_by_id: dict[Any, str]
+) -> TakedownDetailResponse:
+    return TakedownDetailResponse(
+        id=str(row.id),
+        dataset_id=str(row.dataset_id) if row.dataset_id else None,
+        slug=slug_by_id.get(row.dataset_id) if row.dataset_id else None,
+        requester_email=row.requester_email,
+        requester_name=row.requester_name,
+        requested_by=row.requested_by,
+        reason=row.reason,
+        reason_code=row.reason_code,
+        details=row.details,
+        evidence_url=row.evidence_url,
+        status=row.status,
+        requested_at=row.requested_at,
+        resolved_at=row.resolved_at,
+        resolved_by=row.resolved_by,
+        notes=row.notes,
+    )
+
+
+def _extract_risk_level(dataset: DatasetRow) -> str:
+    """Pull ``risk_level`` from ``dataset.license_intelligence``.
+
+    The column is JSONB and may be ``None`` or a dict; we tolerate both
+    so the endpoint stays robust against schema drift.
+    """
+    intel = getattr(dataset, "license_intelligence", None)
+    if isinstance(intel, dict):
+        level = intel.get("risk_level")
+        if isinstance(level, str):
+            return level
+    return "unknown"
 
 
 __all__ = ["router"]

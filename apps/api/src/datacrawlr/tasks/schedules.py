@@ -34,6 +34,15 @@ def apply_schedule() -> None:
                 },
                 "options": {"expires": 21_600},  # 6h — don't re-fire if it backs up
             },
+            # Phase 11.1: weekly license-violation scan. Sunday 03:00
+            # UTC sits an hour after the citation-graph expand so the
+            # two heavy weekly jobs don't pile onto the same worker
+            # slot.
+            "license-violation-scan": {
+                "task": "compliance.scan_license_violations",
+                "schedule": crontab(day_of_week=0, hour=3, minute=0),
+                "options": {"expires": 21_600},
+            },
         }
     )
 

@@ -452,25 +452,61 @@ class CollectionDatasetRow(UUIDPrimaryKeyMixin, Base):
 
 
 class TakedownRow(UUIDPrimaryKeyMixin, TimestampMixin, Base):
-    """Compliance: source-requested removal records."""
+    """Compliance: takedown requests + license-violation flags.
+
+    The table backs both the public takedown submission flow and the
+    auto-flagging scanner. They share storage because the operator's
+    triage view shows everything that needs human attention.
+
+    Field roles:
+
+        * ``requested_by``      — display name (kept for back-compat;
+                                  populated from ``requester_name``)
+        * ``requester_email``   — contact email, required for public
+                                  submissions, ``None`` for auto-flags
+        * ``requester_name``    — same display name as ``requested_by``;
+                                  duplicated so future schemas can drop
+                                  the legacy column cleanly
+        * ``reason``            — short free-text used by Phase 7.3
+        * ``reason_code``       — closed enum (``copyright`` |
+                                  ``license_violation`` |
+                                  ``incorrect_metadata`` |
+                                  ``auto_license_flag`` | ``other``)
+        * ``details``           — long-form explanation
+        * ``evidence_url``      — link the submitter provides
+        * ``status``            — ``pending`` | ``approved`` |
+                                  ``rejected`` | ``open`` (legacy) |
+                                  ``auto_flagged``
+        * ``resolved_by``       — operator identifier on approve/reject
+    """
 
     __tablename__ = "takedowns"
 
-    dataset_id: Mapped[uuid.UUID] = mapped_column(
+    dataset_id: Mapped[uuid.UUID | None] = mapped_column(
         Uuid(as_uuid=True),
         ForeignKey("datasets.id", ondelete="SET NULL"),
         nullable=True,
     )
     requested_by: Mapped[str] = mapped_column(String(255), nullable=False)
+    requester_email: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    requester_name: Mapped[str | None] = mapped_column(String(255), nullable=True)
     reason: Mapped[str] = mapped_column(Text, nullable=False)
+    reason_code: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    details: Mapped[str | None] = mapped_column(Text, nullable=True)
+    evidence_url: Mapped[str | None] = mapped_column(Text, nullable=True)
     status: Mapped[str] = mapped_column(
         String(32), nullable=False, default="open", server_default="open"
     )
     requested_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     resolved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    resolved_by: Mapped[str | None] = mapped_column(String(255), nullable=True)
     notes: Mapped[str | None] = mapped_column(Text, nullable=True)
 
-    __table_args__ = (Index("ix_takedowns_dataset_id", "dataset_id"),)
+    __table_args__ = (
+        Index("ix_takedowns_dataset_id", "dataset_id"),
+        Index("ix_takedowns_status", "status"),
+        Index("ix_takedowns_reason_code", "reason_code"),
+    )
 
 
 __all__ = [
