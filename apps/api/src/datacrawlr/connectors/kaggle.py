@@ -145,20 +145,31 @@ class KaggleConnector(BaseConnector):
 
     @staticmethod
     def _auth_headers() -> dict[str, str] | None:
-        """HTTP-Basic header from settings, or ``None`` when creds are missing.
+        """Build an Authorization header from whichever creds are present.
 
-        Kaggle accepts the legacy ``KAGGLE_USERNAME``/``KAGGLE_KEY`` pair.
-        We don't try the newer ``KAGGLE_API_TOKEN`` here — that one is a
-        bearer-style token for a different endpoint family.
+        Resolution order:
+            1. ``KAGGLE_USERNAME`` + ``KAGGLE_KEY`` → HTTP Basic. This is
+               the format the official Python SDK reads out of
+               ``~/.kaggle/kaggle.json`` and is what every Kaggle API doc
+               example uses.
+            2. ``KAGGLE_API_TOKEN`` alone → HTTP Bearer. Modern PATs
+               (``KGAT_…``) can be presented this way against the v1
+               endpoints; Kaggle's response is the only ground truth, so
+               we'll find out fast if it 401s.
+
+        Returns ``None`` when no usable credential is configured.
         """
         settings = get_settings()
         username = settings.kaggle_username
         key = settings.kaggle_key
-        if not username or not key:
-            return None
-        raw = f"{username}:{key}".encode()
-        encoded = base64.b64encode(raw).decode("ascii")
-        return {"Authorization": f"Basic {encoded}"}
+        if username and key:
+            raw = f"{username}:{key}".encode()
+            encoded = base64.b64encode(raw).decode("ascii")
+            return {"Authorization": f"Basic {encoded}"}
+        token = settings.kaggle_api_token
+        if token:
+            return {"Authorization": f"Bearer {token}"}
+        return None
 
     @staticmethod
     def _should_skip(entry: dict[str, Any]) -> bool:
