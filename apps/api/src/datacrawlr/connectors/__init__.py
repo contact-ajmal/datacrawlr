@@ -10,6 +10,7 @@ from datacrawlr.connectors import (  # noqa: F401
     ckan,
     dataverse,
     figshare,
+    github,
     huggingface,
     kaggle,
     openml,

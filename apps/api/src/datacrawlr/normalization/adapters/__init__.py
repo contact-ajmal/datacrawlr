@@ -11,6 +11,7 @@ from datacrawlr.normalization.adapters import (  # noqa: F401
     ckan,
     dataverse,
     figshare,
+    github,
     huggingface,
     kaggle,
     openml,

@@ -132,6 +132,18 @@ SOURCES: list[dict[str, Any]] = [
             "instance_name": "harvard",
         },
     },
+    # ----- GitHub --------------------------------------------------------
+    # Long-tail discovery layer. GITHUB_TOKEN bumps rate limits from
+    # 10/min unauth to 30/min auth on the search endpoint; the connector
+    # honours it when set, runs slower without.
+    {
+        "name": "github-discovery",
+        "platform": SourcePlatform.GITHUB,
+        "base_url": "https://api.github.com",
+        "refresh_cadence_seconds": 43_200,  # 12 hours
+        "rate_limit_rps": 0.3,
+        "config": {},
+    },
 ]
 
 
