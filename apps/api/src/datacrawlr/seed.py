@@ -144,6 +144,26 @@ SOURCES: list[dict[str, Any]] = [
         "rate_limit_rps": 0.3,
         "config": {},
     },
+    # ----- Schema.org JSON-LD discovery ---------------------------------
+    # Ships ``inactive`` because every "well-known" seed sitemap is
+    # either dead (catalog.data.gov sitemap returns HTML, datacommons
+    # has no sitemap) or duplicates API coverage we already have
+    # (Zenodo, HuggingFace). The connector code is ready; the operator
+    # opts in by populating ``config.seed_sitemaps`` and flipping the
+    # status to "active" via the /v1/admin endpoints.
+    {
+        "name": "schema-org-discovery",
+        "platform": SourcePlatform.SCHEMA_ORG,
+        "base_url": "https://www.example.com",  # placeholder, never hit
+        "refresh_cadence_seconds": 86_400,  # daily
+        "rate_limit_rps": 0.5,
+        "status": "inactive",
+        "config": {
+            "seed_sitemaps": [],
+            "portal_name": "schemaorg",
+            "max_pages_per_run": 200,
+        },
+    },
 ]
 
 
@@ -154,6 +174,7 @@ async def upsert_all() -> list[tuple[str, str]]:
     async with sm() as session:
         for entry in SOURCES:
             existing = await sources.get_by_name(session, entry["name"])
+            status = entry.get("status", "active")
             if existing is None:
                 row = SourceRow(
                     name=entry["name"],
@@ -162,6 +183,7 @@ async def upsert_all() -> list[tuple[str, str]]:
                     refresh_cadence_seconds=entry["refresh_cadence_seconds"],
                     rate_limit_rps=entry["rate_limit_rps"],
                     config=entry.get("config", {}),
+                    status=status,
                 )
                 session.add(row)
                 actions.append((entry["name"], "created"))
@@ -173,6 +195,8 @@ async def upsert_all() -> list[tuple[str, str]]:
                 merged = dict(existing.config or {})
                 merged.update(entry.get("config", {}))
                 existing.config = merged
+                # Honour ``status`` only on first creation — re-seeding
+                # shouldn't reset whatever the operator set via /v1/admin.
                 actions.append((entry["name"], "updated"))
         await session.commit()
     return actions

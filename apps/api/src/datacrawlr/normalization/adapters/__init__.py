@@ -15,6 +15,7 @@ from datacrawlr.normalization.adapters import (  # noqa: F401
     huggingface,
     kaggle,
     openml,
+    schema_org,
     zenodo,
 )
 from datacrawlr.normalization.adapters._registry import (
