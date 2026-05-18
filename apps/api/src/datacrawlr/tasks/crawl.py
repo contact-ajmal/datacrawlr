@@ -217,6 +217,9 @@ async def _run_source_crawl_inner(
         crawl_duration_seconds.labels(source=_platform_label).observe(
             time.perf_counter() - _run_started
         )
+        # Phase 11.3: health evaluator runs on both paths — a failure
+        # transition is the one we most need to surface to operators.
+        await _evaluate_health(source_id)
         raise
 
     # Happy-path close-out: write back the new cursor and mark the run done.
@@ -241,6 +244,11 @@ async def _run_source_crawl_inner(
         time.perf_counter() - _run_started
     )
 
+    # Phase 11.3: roll the source-health state machine forward once the
+    # log has landed. Failure-path takes the same evaluator branch
+    # below; consolidating here keeps the rule in one place.
+    await _evaluate_health(source_id)
+
     log.info(
         "crawl_run_succeeded",
         source_id=str(source_id),
@@ -253,6 +261,48 @@ async def _run_source_crawl_inner(
         "status": "succeeded",
         **stats,
     }
+
+
+async def _evaluate_health(source_id: uuid.UUID) -> None:
+    """Compute + persist the post-crawl status; fire an alert on change.
+
+    Runs in its own session because by the time we get here the crawl's
+    main session is already committed + closed. Failures are logged
+    rather than raised — the crawl itself succeeded, the dashboard
+    just won't show the transition until the next pass.
+    """
+    from datacrawlr.health import HealthEvaluator, notify_transition
+
+    sm = get_sessionmaker()
+    try:
+        async with sm() as session:
+            source = await session.get(SourceRow, source_id)
+            if source is None:
+                return
+            transition = await HealthEvaluator().evaluate(session, source)
+            if transition.changed:
+                source.status = transition.new_status
+                await session.commit()
+                log.info(
+                    "source_status_transition",
+                    source_id=str(source_id),
+                    name=source.name,
+                    old=transition.old_status,
+                    new=transition.new_status,
+                    consecutive_failures=transition.consecutive_failures,
+                )
+                platform_value = (
+                    source.platform.value
+                    if hasattr(source.platform, "value")
+                    else str(source.platform)
+                )
+                await notify_transition(
+                    transition,
+                    source_name=source.name,
+                    platform=platform_value,
+                )
+    except Exception as exc:  # pragma: no cover — defensive
+        log.warning("health_evaluate_failed", source_id=str(source_id), error=str(exc))
 
 
 async def _refresh_dataset_async(dataset_id: uuid.UUID) -> dict[str, Any]:

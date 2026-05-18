@@ -39,6 +39,11 @@ from datacrawlr.api.schemas.compliance import (
     TakedownDetailResponse,
     TakedownStatus,
 )
+from datacrawlr.api.schemas.health import (
+    CrawlLogEntry,
+    SourceHealthEntry,
+    SourceResetRequest,
+)
 from datacrawlr.db.repositories.dataset import DatasetRepository
 from datacrawlr.db.session import get_session
 from datacrawlr.models.enums import SourcePlatform
@@ -111,6 +116,150 @@ async def trigger_crawl(
         task="crawl.run_source",
         task_id=",".join(t for t in task_ids if t) or None,
         target=platform.value,
+    )
+
+
+# --------------------------------------------------------------------------
+# Source health (Phase 11.3)
+# --------------------------------------------------------------------------
+
+
+@router.get(
+    "/sources/health",
+    response_model=list[SourceHealthEntry],
+    response_model_by_alias=True,
+)
+async def sources_health(
+    session: AsyncSession = Depends(get_session),
+) -> list[SourceHealthEntry]:
+    """Operator view: every source + its current status + last 5 runs.
+
+    The endpoint runs the health evaluator read-only so the
+    ``consecutive_failures`` count matches what the next scheduled
+    crawl would see (no surprise transitions).
+    """
+    from datacrawlr.health import HealthEvaluator
+
+    stmt = select(SourceRow).order_by(SourceRow.name.asc())
+    sources = list((await session.execute(stmt)).scalars().all())
+    evaluator = HealthEvaluator()
+    out: list[SourceHealthEntry] = []
+    for source in sources:
+        transition = await evaluator.evaluate(session, source)
+        logs_stmt = (
+            select(CrawlLogRow)
+            .where(CrawlLogRow.source_id == source.id)
+            .order_by(CrawlLogRow.started_at.desc())
+            .limit(5)
+        )
+        log_rows = list((await session.execute(logs_stmt)).scalars().all())
+        platform_value = (
+            source.platform.value
+            if hasattr(source.platform, "value")
+            else str(source.platform)
+        )
+        out.append(
+            SourceHealthEntry(
+                id=str(source.id),
+                name=source.name,
+                platform=platform_value,
+                status=source.status,
+                last_run_at=source.last_run_at,
+                last_success_at=source.last_success_at,
+                consecutive_failures=transition.consecutive_failures,
+                recent_logs=[
+                    CrawlLogEntry(
+                        id=str(log.id),
+                        started_at=log.started_at,
+                        finished_at=log.finished_at,
+                        status=log.status,
+                        datasets_seen=int(log.datasets_seen or 0),
+                        datasets_new=int(log.datasets_new or 0),
+                        errors_count=int(log.errors_count or 0),
+                        error_summary=log.error_summary,
+                    )
+                    for log in log_rows
+                ],
+            )
+        )
+    return out
+
+
+@router.post(
+    "/sources/{name}/reset",
+    response_model=SourceHealthEntry,
+    response_model_by_alias=True,
+)
+async def reset_source(
+    name: str,
+    request: SourceResetRequest = Body(default_factory=SourceResetRequest),
+    session: AsyncSession = Depends(get_session),
+) -> SourceHealthEntry:
+    """Operator override: flip a source to a target status (default
+    ``active``). Useful for clearing ``failing`` after manually fixing
+    the upstream issue."""
+    from datacrawlr.health.evaluator import (
+        STATUS_ACTIVE,
+        STATUS_DEGRADED,
+        STATUS_FAILING,
+        STATUS_INACTIVE,
+        STATUS_PAUSED,
+    )
+
+    allowed = {STATUS_ACTIVE, STATUS_DEGRADED, STATUS_FAILING, STATUS_PAUSED, STATUS_INACTIVE}
+    if request.target_status not in allowed:
+        raise HTTPException(
+            status_code=422,
+            detail=f"Status must be one of {sorted(allowed)}",
+        )
+    stmt = select(SourceRow).where(SourceRow.name == name).limit(1)
+    source = (await session.execute(stmt)).scalar_one_or_none()
+    if source is None:
+        raise HTTPException(status_code=404, detail="Source not found")
+    source.status = request.target_status
+    if request.notes:
+        existing = dict(source.config or {})
+        existing.setdefault("status_notes", []).append(request.notes)
+        source.config = existing
+    await session.commit()
+
+    log.info(
+        "admin_source_reset",
+        name=name,
+        new_status=request.target_status,
+    )
+    # Reuse the read endpoint's shape so the operator UI can refresh in place.
+    logs_stmt = (
+        select(CrawlLogRow)
+        .where(CrawlLogRow.source_id == source.id)
+        .order_by(CrawlLogRow.started_at.desc())
+        .limit(5)
+    )
+    log_rows = list((await session.execute(logs_stmt)).scalars().all())
+    platform_value = (
+        source.platform.value if hasattr(source.platform, "value") else str(source.platform)
+    )
+    return SourceHealthEntry(
+        id=str(source.id),
+        name=source.name,
+        platform=platform_value,
+        status=source.status,
+        last_run_at=source.last_run_at,
+        last_success_at=source.last_success_at,
+        consecutive_failures=0,
+        recent_logs=[
+            CrawlLogEntry(
+                id=str(log.id),
+                started_at=log.started_at,
+                finished_at=log.finished_at,
+                status=log.status,
+                datasets_seen=int(log.datasets_seen or 0),
+                datasets_new=int(log.datasets_new or 0),
+                errors_count=int(log.errors_count or 0),
+                error_summary=log.error_summary,
+            )
+            for log in log_rows
+        ],
     )
 
 
@@ -526,6 +675,130 @@ async def system_metrics() -> SystemMetricsResponse:
         k: int(v) for k, v in counters.get("enrichment_errors", {}).items()
     }
     return summary
+
+
+@router.get("/dashboard", include_in_schema=False)
+async def admin_dashboard(
+    session: AsyncSession = Depends(get_session),
+) -> Any:
+    """Plain-HTML status page for on-call.
+
+    No Jinja, no JS, no fancy CSS framework — just a single response
+    you can curl in a terminal or load in a browser without unlocking
+    Grafana. Renders three tables: source health, counts snapshot,
+    recent errors. Refresh manually.
+    """
+    from fastapi.responses import HTMLResponse
+
+    from datacrawlr.health import HealthEvaluator
+
+    counts = await _gather_counts(session)
+    recent_errors_count = await _recent_error_count(session)
+
+    stmt = select(SourceRow).order_by(SourceRow.name.asc())
+    sources = list((await session.execute(stmt)).scalars().all())
+    evaluator = HealthEvaluator()
+    health_rows: list[tuple[SourceRow, int]] = []
+    for source in sources:
+        transition = await evaluator.evaluate(session, source)
+        health_rows.append((source, transition.consecutive_failures))
+
+    html = _render_dashboard(counts, recent_errors_count, health_rows)
+    return HTMLResponse(content=html, status_code=200)
+
+
+def _render_dashboard(
+    counts: CountsBlock,
+    recent_errors_count: int,
+    sources: list[tuple[SourceRow, int]],
+) -> str:
+    """Build the dashboard HTML from a small inline template.
+
+    Concatenation is uglier than a template engine but adds zero deps
+    and renders the same way for every operator. CSS is inlined so the
+    page loads in one round trip.
+    """
+    rows = "\n".join(_source_row(source, consecutive) for source, consecutive in sources)
+    return f"""<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Datacrawlr — admin dashboard</title>
+  <style>
+    body {{ font-family: -apple-system, system-ui, sans-serif; margin: 24px;
+            background: #0f1115; color: #e4e6ea; }}
+    h1 {{ font-size: 22px; margin: 0 0 8px 0; }}
+    h2 {{ font-size: 16px; margin: 24px 0 8px 0; color: #9aa0a6; }}
+    table {{ border-collapse: collapse; width: 100%; font-size: 14px; }}
+    th, td {{ padding: 8px 12px; border-bottom: 1px solid #2a2e36; text-align: left; }}
+    th {{ background: #1a1d23; color: #c4c7cf; font-weight: 600; }}
+    .pill {{ display: inline-block; padding: 2px 8px; border-radius: 4px;
+             font-size: 12px; font-weight: 600; }}
+    .pill-active {{ background: #1b3d2f; color: #5fd28a; }}
+    .pill-degraded {{ background: #3d3a1b; color: #e0c947; }}
+    .pill-failing {{ background: #3d1b1b; color: #f0746a; }}
+    .pill-paused, .pill-inactive {{ background: #2a2e36; color: #9aa0a6; }}
+    .counts {{ display: grid; grid-template-columns: repeat(5, 1fr);
+               gap: 12px; margin-bottom: 8px; }}
+    .stat {{ background: #1a1d23; padding: 12px; border-radius: 6px; }}
+    .stat .n {{ font-size: 24px; font-weight: 700; }}
+    .stat .l {{ font-size: 12px; color: #9aa0a6; }}
+  </style>
+</head>
+<body>
+  <h1>Datacrawlr — admin dashboard</h1>
+  <div class="counts">
+    <div class="stat"><div class="n">{counts.datasets:,}</div><div class="l">datasets</div></div>
+    <div class="stat"><div class="n">{counts.sources}</div><div class="l">sources</div></div>
+    <div class="stat"><div class="n">{counts.relationships:,}</div>
+      <div class="l">relationships</div></div>
+    <div class="stat"><div class="n">{counts.crawl_logs:,}</div>
+      <div class="l">crawl runs</div></div>
+    <div class="stat"><div class="n">{recent_errors_count}</div>
+      <div class="l">errors (24h)</div></div>
+  </div>
+  <h2>Source health</h2>
+  <table>
+    <thead>
+      <tr>
+        <th>Source</th><th>Platform</th><th>Status</th>
+        <th>Consec. failures</th><th>Last success</th>
+      </tr>
+    </thead>
+    <tbody>
+{rows}
+    </tbody>
+  </table>
+  <p style="margin-top: 24px; color: #6c7280; font-size: 12px;">
+    Refresh manually. Live metrics + alerts in
+    <a href="http://localhost:3001" style="color: #5b9aff;">Grafana</a>.
+  </p>
+</body>
+</html>"""
+
+
+def _source_row(source: SourceRow, consecutive: int) -> str:
+    """One row of the dashboard's source-health table."""
+    status = source.status
+    pill_class = f"pill-{status}"
+    last_success = source.last_success_at.isoformat() if source.last_success_at else "—"
+    platform_value = (
+        source.platform.value if hasattr(source.platform, "value") else str(source.platform)
+    )
+    return (
+        f"      <tr><td>{_escape(source.name)}</td>"
+        f"<td>{_escape(platform_value)}</td>"
+        f'<td><span class="pill {pill_class}">{_escape(status)}</span></td>'
+        f"<td>{consecutive}</td>"
+        f"<td>{_escape(last_success)}</td></tr>"
+    )
+
+
+def _escape(value: object) -> str:
+    """Tiny HTML-escape so a maliciously-named source can't inject."""
+    import html as _html
+
+    return _html.escape(str(value), quote=True)
 
 
 def _approx_p95(samples: Any) -> float:

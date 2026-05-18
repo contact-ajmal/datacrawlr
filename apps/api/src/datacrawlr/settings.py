@@ -90,6 +90,16 @@ class Settings(BaseSettings):
         description="Required value of the X-Admin-Key header on /admin endpoints.",
     )
 
+    # --- Ops alerting ------------------------------------------------------
+    # Slack / Discord / generic JSON webhook URL. When set, the health
+    # evaluator POSTs structured alerts on source status transitions
+    # (active → degraded → failing). Empty disables alerting; failures
+    # to deliver are logged and never block the crawl.
+    ops_webhook_url: str = Field(
+        default="",
+        description="POST endpoint for source-health alerts. Empty = log only.",
+    )
+
     # --- CORS --------------------------------------------------------------
     # ``NoDecode`` keeps pydantic-settings from JSON-parsing the env value;
     # the validator below splits a plain comma-separated string instead.

@@ -31,12 +31,17 @@ class SourceRepository(AsyncRepository[SourceRow]):
         Encoded as raw SQL because the cadence is per-row interval
         arithmetic — much cleaner than translating it to SQLAlchemy
         expression builders.
+
+        ``failing`` / ``paused`` / ``inactive`` are excluded; ``degraded``
+        sources stay schedulable (their UI flag is the only difference
+        from ``active`` — the health evaluator promotes them back to
+        ``active`` once the recovery TTL elapses).
         """
         cutoff_now = now or _utcnow()
         stmt = text(
             """
             SELECT * FROM sources
-            WHERE status = 'active'
+            WHERE status IN ('active', 'degraded')
               AND (
                 last_run_at IS NULL
                 OR last_run_at + (refresh_cadence_seconds * interval '1 second') < :now
