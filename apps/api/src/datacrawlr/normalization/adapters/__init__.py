@@ -8,6 +8,7 @@ adapters need to be added to the import list below.
 # Register concrete adapters by importing them. Order doesn't matter — each
 # module calls ``register_adapter`` at import time.
 from datacrawlr.normalization.adapters import (  # noqa: F401
+    ckan,
     huggingface,
     kaggle,
     openml,

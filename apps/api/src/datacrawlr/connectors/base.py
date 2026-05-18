@@ -84,9 +84,19 @@ class BaseConnector(ABC):
     requires_auth: ClassVar[bool] = False
     default_rate_limit_rps: ClassVar[float] = 2.0
 
-    def __init__(self, http: HttpClient, rate_limiter: RateLimiter) -> None:
+    def __init__(
+        self,
+        http: HttpClient,
+        rate_limiter: RateLimiter,
+        *,
+        source_config: dict[str, Any] | None = None,
+    ) -> None:
         self.http = http
         self.rate_limiter = rate_limiter
+        # ``source_config`` is the per-source row's ``config`` JSONB. Most
+        # connectors ignore it; parametrised connectors (CKAN — one class
+        # for many portals) read the discriminator out of here.
+        self.source_config: dict[str, Any] = dict(source_config or {})
 
     # ------------------------------------------------------------------
     # Required interface

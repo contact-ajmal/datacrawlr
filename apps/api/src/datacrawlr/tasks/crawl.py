@@ -147,7 +147,7 @@ async def _run_source_crawl_inner(
 
     try:
         async with HttpClient(base_url=base_url) as http:
-            connector = connector_cls(http, rate_limiter)
+            connector = connector_cls(http, rate_limiter, source_config=config)
             ctx = ConnectorContext(
                 source_id=source_id,
                 last_run_at=last_run_at,
@@ -277,7 +277,9 @@ async def _refresh_dataset_inner(dataset_id: uuid.UUID) -> dict[str, Any]:
 
     rate_limiter = RateLimiter(rps=source.rate_limit_rps)
     async with HttpClient(base_url=source.base_url) as http:
-        connector = connector_cls(http, rate_limiter)
+        connector = connector_cls(
+            http, rate_limiter, source_config=dict(source.config or {})
+        )
         raw = await connector.fetch_one(row.source_native_id)
         if raw is None:
             return {"status": "missing_upstream", "dataset_id": str(dataset_id)}

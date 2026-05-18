@@ -54,6 +54,67 @@ SOURCES: list[dict[str, Any]] = [
         "rate_limit_rps": 1.0,
         "config": {"sort_by": "hottest"},
     },
+    # ----- CKAN portals --------------------------------------------------
+    # One :class:`CKANConnector` class, many parametrised instances. The
+    # ``config.base_url`` + ``config.portal_name`` pair is what the
+    # connector reads on construction to know which portal it's serving;
+    # ``portal_name`` is also baked into every canonical slug so two
+    # portals can have a ``traffic-stats`` package without colliding.
+    {
+        "name": "data.gov (US)",
+        "platform": SourcePlatform.CKAN,
+        "base_url": "https://catalog.data.gov",
+        "refresh_cadence_seconds": 86_400,  # daily
+        "rate_limit_rps": 1.0,
+        "config": {
+            "base_url": "https://catalog.data.gov",
+            "portal_name": "data-gov",
+        },
+    },
+    {
+        "name": "EU Open Data Portal",
+        "platform": SourcePlatform.CKAN,
+        "base_url": "https://data.europa.eu/data",
+        "refresh_cadence_seconds": 86_400,
+        "rate_limit_rps": 1.0,
+        "config": {
+            "base_url": "https://data.europa.eu/data",
+            "portal_name": "europa",
+        },
+    },
+    {
+        "name": "data.gov.uk",
+        "platform": SourcePlatform.CKAN,
+        "base_url": "https://data.gov.uk",
+        "refresh_cadence_seconds": 86_400,
+        "rate_limit_rps": 1.0,
+        "config": {
+            "base_url": "https://data.gov.uk",
+            "portal_name": "data-gov-uk",
+        },
+    },
+    {
+        "name": "Open Data Canada",
+        "platform": SourcePlatform.CKAN,
+        "base_url": "https://open.canada.ca/data/en",
+        "refresh_cadence_seconds": 86_400,
+        "rate_limit_rps": 1.0,
+        "config": {
+            "base_url": "https://open.canada.ca/data/en",
+            "portal_name": "canada",
+        },
+    },
+    {
+        "name": "data.gov.au",
+        "platform": SourcePlatform.CKAN,
+        "base_url": "https://data.gov.au",
+        "refresh_cadence_seconds": 86_400,
+        "rate_limit_rps": 1.0,
+        "config": {
+            "base_url": "https://data.gov.au",
+            "portal_name": "data-gov-au",
+        },
+    },
 ]
 
 

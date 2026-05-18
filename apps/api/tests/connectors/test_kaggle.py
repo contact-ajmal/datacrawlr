@@ -154,10 +154,15 @@ async def test_fetch_batch_sends_basic_auth_and_returns_raw_datasets(
 async def test_fetch_batch_missing_credentials_returns_empty(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """No creds → connector logs + returns an empty batch instead of 401-ing."""
+    """No creds → connector logs + returns an empty batch instead of 401-ing.
+
+    Clear ``kaggle_api_token`` too — without it the bearer fallback path
+    would still authenticate against the developer's real env token.
+    """
     settings = get_settings()
     monkeypatch.setattr(settings, "kaggle_username", "")
     monkeypatch.setattr(settings, "kaggle_key", "")
+    monkeypatch.setattr(settings, "kaggle_api_token", "")
 
     def _unused(_: httpx.Request) -> httpx.Response:  # pragma: no cover
         raise AssertionError("HTTP should not be called without creds")
