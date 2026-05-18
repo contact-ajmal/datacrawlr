@@ -60,44 +60,21 @@ SOURCES: list[dict[str, Any]] = [
     # connector reads on construction to know which portal it's serving;
     # ``portal_name`` is also baked into every canonical slug so two
     # portals can have a ``traffic-stats`` package without colliding.
-    {
-        "name": "data.gov (US)",
-        "platform": SourcePlatform.CKAN,
-        "base_url": "https://catalog.data.gov",
-        "refresh_cadence_seconds": 86_400,  # daily
-        "rate_limit_rps": 1.0,
-        "config": {
-            "base_url": "https://catalog.data.gov",
-            "portal_name": "data-gov",
-        },
-    },
-    {
-        "name": "EU Open Data Portal",
-        "platform": SourcePlatform.CKAN,
-        "base_url": "https://data.europa.eu/data",
-        "refresh_cadence_seconds": 86_400,
-        "rate_limit_rps": 1.0,
-        "config": {
-            "base_url": "https://data.europa.eu/data",
-            "portal_name": "europa",
-        },
-    },
-    {
-        "name": "data.gov.uk",
-        "platform": SourcePlatform.CKAN,
-        "base_url": "https://data.gov.uk",
-        "refresh_cadence_seconds": 86_400,
-        "rate_limit_rps": 1.0,
-        "config": {
-            "base_url": "https://data.gov.uk",
-            "portal_name": "data-gov-uk",
-        },
-    },
+    # NOTE: the original Phase 9.2 spec named data.gov (US), the EU Open
+    # Data Portal, and data.gov.au alongside the working portals below.
+    # As of 2026, all three have moved off the standard CKAN API:
+    #     * catalog.data.gov returns 404 on /api/3/action/* (platform
+    #       rebuilt, CKAN deprecated)
+    #     * data.europa.eu serves a bespoke /api/hub/repo surface
+    #     * data.gov.au likewise dropped CKAN
+    # The CKAN code path is unchanged; we just point the seed at portals
+    # that still speak the dialect. Operators can re-add the historic
+    # entries via /v1/admin once those upstreams stabilise on a new API.
     {
         "name": "Open Data Canada",
         "platform": SourcePlatform.CKAN,
         "base_url": "https://open.canada.ca/data/en",
-        "refresh_cadence_seconds": 86_400,
+        "refresh_cadence_seconds": 86_400,  # daily
         "rate_limit_rps": 1.0,
         "config": {
             "base_url": "https://open.canada.ca/data/en",
@@ -105,14 +82,28 @@ SOURCES: list[dict[str, Any]] = [
         },
     },
     {
-        "name": "data.gov.au",
+        # data.gov.uk redirects to the backing CKAN host on every API
+        # request; point straight at the direct host so we don't burn a
+        # round-trip per page.
+        "name": "data.gov.uk",
         "platform": SourcePlatform.CKAN,
-        "base_url": "https://data.gov.au",
+        "base_url": "https://ckan.publishing.service.gov.uk",
         "refresh_cadence_seconds": 86_400,
         "rate_limit_rps": 1.0,
         "config": {
-            "base_url": "https://data.gov.au",
-            "portal_name": "data-gov-au",
+            "base_url": "https://ckan.publishing.service.gov.uk",
+            "portal_name": "data-gov-uk",
+        },
+    },
+    {
+        "name": "London Datastore",
+        "platform": SourcePlatform.CKAN,
+        "base_url": "https://data.london.gov.uk",
+        "refresh_cadence_seconds": 86_400,
+        "rate_limit_rps": 1.0,
+        "config": {
+            "base_url": "https://data.london.gov.uk",
+            "portal_name": "london",
         },
     },
 ]

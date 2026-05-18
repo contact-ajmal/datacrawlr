@@ -191,6 +191,40 @@ async def test_fetch_batch_stops_when_consumed_total() -> None:
     assert result.next_cursor is None
 
 
+async def test_fetch_batch_accepts_singular_result_field() -> None:
+    """Some CKAN portals (e.g. data.london.gov.uk) return packages under
+    ``result.result`` instead of the standard ``result.results``. The
+    connector accepts either shape."""
+
+    def handler(_: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            200,
+            json={
+                "success": True,
+                "result": {
+                    "count": 1,
+                    # Note: ``result`` (singular) — the non-standard variant.
+                    "result": [_package(name="london-traffic")],
+                },
+            },
+        )
+
+    transport = httpx.MockTransport(handler)
+    async with HttpClient(base_url="https://data.london.gov.uk", transport=transport) as http:
+        connector = CKANConnector(
+            http,
+            RateLimiter(rps=1000),
+            source_config={
+                "base_url": "https://data.london.gov.uk",
+                "portal_name": "london",
+            },
+        )
+        ctx = ConnectorContext(source_id=uuid.uuid4())
+        result = await connector.fetch_batch(ctx, batch_size=2)
+    assert len(result.datasets) == 1
+    assert result.datasets[0].source_native_id == "london-traffic"
+
+
 async def test_fetch_batch_handles_failure_envelope() -> None:
     """``success=False`` from CKAN → empty batch + log, never raise."""
 

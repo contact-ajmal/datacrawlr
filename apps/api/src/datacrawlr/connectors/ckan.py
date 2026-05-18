@@ -102,7 +102,13 @@ class CKANConnector(BaseConnector):
             return ConnectorResult(datasets=[], next_cursor=None, has_more=False)
 
         result_block = body.get("result") or {}
-        packages = result_block.get("results") or []
+        # Different CKAN versions use different field names: standard
+        # 3.x → ``result.results`` (plural); some older + non-standard
+        # builds (e.g. data.london.gov.uk) → ``result.result`` (singular).
+        # We accept both.
+        packages = result_block.get("results")
+        if not packages:
+            packages = result_block.get("result") or []
         total = int(result_block.get("count") or 0)
 
         kept: list[RawDataset] = []
