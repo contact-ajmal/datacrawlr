@@ -145,6 +145,17 @@ async def _run_source_crawl_inner(
     }
     error_summary: str | None = None
 
+    # Observability: time the whole run; record the outcome counter on
+    # both happy and sad paths in the same shape so the dashboard's
+    # ``status`` label is a single source of truth.
+    from datacrawlr.observability.metrics import (
+        crawl_duration_seconds,
+        crawl_runs_total,
+    )
+
+    _run_started = time.perf_counter()
+    _platform_label = _platform_value(platform)
+
     try:
         async with HttpClient(base_url=base_url) as http:
             connector = connector_cls(http, rate_limiter, source_config=config)
@@ -202,6 +213,10 @@ async def _run_source_crawl_inner(
                 {**stats, "status": "failed", "error_summary": error_summary},
             )
             await session.commit()
+        crawl_runs_total.labels(source=_platform_label, status="failed").inc()
+        crawl_duration_seconds.labels(source=_platform_label).observe(
+            time.perf_counter() - _run_started
+        )
         raise
 
     # Happy-path close-out: write back the new cursor and mark the run done.
@@ -220,6 +235,11 @@ async def _run_source_crawl_inner(
             {**stats, "status": "succeeded"},
         )
         await session.commit()
+
+    crawl_runs_total.labels(source=_platform_label, status="succeeded").inc()
+    crawl_duration_seconds.labels(source=_platform_label).observe(
+        time.perf_counter() - _run_started
+    )
 
     log.info(
         "crawl_run_succeeded",

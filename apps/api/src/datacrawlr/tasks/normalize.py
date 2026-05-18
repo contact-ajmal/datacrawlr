@@ -66,6 +66,17 @@ async def _normalize_inner(
             source_native_id=raw.source_native_id,
             errors=[i.model_dump() for i in result.issues if i.severity == "error"],
         )
+        # Bucket the first error field as the ``error_kind`` label so
+        # the dashboard's failure breakdown stays low-cardinality.
+        from datacrawlr.observability.metrics import normalization_errors_total
+
+        first_err = next(
+            (i.field for i in result.issues if i.severity == "error"),
+            "unknown",
+        )
+        normalization_errors_total.labels(
+            source=source_platform, error_kind=first_err or "unknown"
+        ).inc()
         return {
             "status": "skipped",
             "source_native_id": raw.source_native_id,

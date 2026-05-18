@@ -28,6 +28,7 @@ from datacrawlr.api.schemas.admin import (
     CrawlLogResponse,
     OpenSearchStats,
     SystemInfoResponse,
+    SystemMetricsResponse,
     TakedownRequest,
     TakedownResponse,
     TaskAckResponse,
@@ -458,6 +459,100 @@ async def system_info(
         celery=await _celery_stats(),
         recent_errors=recent_errors,
     )
+
+
+@router.get(
+    "/system/metrics",
+    response_model=SystemMetricsResponse,
+    response_model_by_alias=True,
+)
+async def system_metrics() -> SystemMetricsResponse:
+    """Operator-friendly subset of the Prometheus series.
+
+    Walks the in-process registry rather than re-scraping ``/metrics``;
+    saves a round-trip and avoids parsing the text expo format. Series
+    we don't recognise (default registry adds platform metrics on
+    import) are simply ignored.
+    """
+    from prometheus_client import REGISTRY
+
+    counters: dict[str, dict[str, float]] = {}
+    summary = SystemMetricsResponse()
+
+    for metric in REGISTRY.collect():
+        if metric.name == "datacrawlr_datasets_total":
+            for sample in metric.samples:
+                if sample.name.endswith("_total") or sample.name.endswith("_created"):
+                    continue
+                summary.datasets_by_source[sample.labels.get("source", "unknown")] = int(
+                    sample.value
+                )
+        elif metric.name == "datacrawlr_crawl_runs":
+            for sample in metric.samples:
+                if not sample.name.endswith("_total"):
+                    continue
+                source = sample.labels.get("source", "unknown")
+                status = sample.labels.get("status", "unknown")
+                key = f"{source}/{status}"
+                counters.setdefault("crawl_runs", {})[key] = sample.value
+        elif metric.name == "datacrawlr_enrichment_errors":
+            for sample in metric.samples:
+                if not sample.name.endswith("_total"):
+                    continue
+                key = sample.labels.get("enricher", "unknown")
+                counters.setdefault("enrichment_errors", {})[key] = sample.value
+        elif metric.name == "datacrawlr_normalization_errors":
+            for sample in metric.samples:
+                if sample.name.endswith("_total"):
+                    summary.normalization_errors_total += int(sample.value)
+        elif metric.name == "datacrawlr_search_requests":
+            for sample in metric.samples:
+                if sample.name.endswith("_total"):
+                    summary.search_requests_total += int(sample.value)
+        elif metric.name == "datacrawlr_search_latency_seconds":
+            summary.search_latency_p95_seconds = _approx_p95(metric.samples)
+        elif metric.name == "datacrawlr_llm_tokens":
+            for sample in metric.samples:
+                if not sample.name.endswith("_total"):
+                    continue
+                model = sample.labels.get("model", "unknown")
+                direction = sample.labels.get("direction", "unknown")
+                summary.llm_tokens_total[f"{model}/{direction}"] = int(sample.value)
+
+    summary.crawl_runs_total = {
+        k: int(v) for k, v in counters.get("crawl_runs", {}).items()
+    }
+    summary.enrichment_errors_total = {
+        k: int(v) for k, v in counters.get("enrichment_errors", {}).items()
+    }
+    return summary
+
+
+def _approx_p95(samples: Any) -> float:
+    """Crude p95 from a Histogram's bucket samples.
+
+    We don't have the raw observations server-side, so we walk
+    cumulative bucket counts and pick the first ``le`` whose count
+    crosses 0.95 * total. Good enough for an operator dashboard;
+    serious latency monitoring lives in Grafana.
+    """
+    buckets: list[tuple[float, float]] = []
+    total = 0.0
+    for sample in samples:
+        if sample.name.endswith("_bucket"):
+            le_raw = sample.labels.get("le", "+Inf")
+            le = float("inf") if le_raw == "+Inf" else float(le_raw)
+            buckets.append((le, sample.value))
+        elif sample.name.endswith("_count"):
+            total = sample.value
+    if not total or not buckets:
+        return 0.0
+    target = total * 0.95
+    buckets.sort(key=lambda kv: kv[0])
+    for le, cumulative in buckets:
+        if cumulative >= target:
+            return 0.0 if le == float("inf") else float(le)
+    return 0.0
 
 
 # --------------------------------------------------------------------------

@@ -30,6 +30,7 @@ from datacrawlr.api.routers import (
     takedowns,
 )
 from datacrawlr.db.session import get_engine
+from datacrawlr.observability import register_app as register_observability
 from datacrawlr.settings import get_settings
 from datacrawlr.utils.logger import get_logger
 
@@ -140,6 +141,12 @@ def create_app() -> FastAPI:
         allow_methods=["*"],
         allow_headers=["*"],
     )
+
+    # Observability: ``/metrics`` + per-request id / latency middleware.
+    # Lives on the outer app so a Prometheus scraper hits an unversioned
+    # path and request-id propagation covers both ``/v1`` and the
+    # liveness probes.
+    register_observability(app)
 
     # Top-level: liveness/readiness probes are kept un-versioned so probes
     # never need a coordinated deploy.

@@ -1,0 +1,26 @@
+# Datacrawlr local Prometheus configuration.
+#
+# Scrapes the API container's /metrics endpoint every 15 seconds. The
+# API exposes the endpoint at the root path (un-versioned) so this
+# config doesn't need to know about /v1.
+#
+# Add new scrape targets here when more workers ship metrics — Celery's
+# python beat/worker don't natively expose Prometheus, but the API
+# process already counts every job-related event the worker raises
+# (search latency on the API path; the worker hot paths route updates
+# through process-local counters that the API publishes on its own
+# /metrics scrape). For a dedicated worker exporter, drop in
+# `celery-prometheus-exporter` and add another job here.
+
+global:
+  scrape_interval: 15s
+  evaluation_interval: 15s
+
+scrape_configs:
+  - job_name: datacrawlr-api
+    metrics_path: /metrics
+    static_configs:
+      - targets:
+          - api:8000
+        labels:
+          service: api

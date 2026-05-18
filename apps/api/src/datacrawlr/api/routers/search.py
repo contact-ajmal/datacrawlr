@@ -36,6 +36,10 @@ from datacrawlr.db.repositories.dataset import DatasetRepository
 from datacrawlr.db.session import get_session
 from datacrawlr.models.enums import LicenseType, Modality, SourcePlatform
 from datacrawlr.models.orm import DatasetRow
+from datacrawlr.observability.metrics import (
+    search_latency_seconds,
+    search_requests_total,
+)
 from datacrawlr.search.index_definition import INDEX_NAME
 from datacrawlr.search.opensearch_client import get_opensearch_client
 from datacrawlr.search.query_builder import build_search_query
@@ -91,6 +95,11 @@ async def search(
     client: Any = Depends(get_search_client),
 ) -> SearchResponse:
     """Full-text + filter search backed by OpenSearch, hydrated from Postgres."""
+    import time as _time
+
+    search_requests_total.inc()
+    _started = _time.perf_counter()
+
     filters = SearchFilters(
         modality=modality,
         license_type=license_type,
@@ -127,6 +136,7 @@ async def search(
         )
 
     facets = _facets_from_aggs(response.get("aggregations", {}))
+    search_latency_seconds.observe(_time.perf_counter() - _started)
     return SearchResponse(results=results, total=total, facets=facets, query=q)
 
 

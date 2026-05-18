@@ -1,0 +1,16 @@
+# Auto-provisioned Prometheus datasource. ``url: http://prometheus:9090``
+# uses the docker-compose service hostname so Grafana finds Prometheus
+# on the shared network without any manual config after first boot.
+
+apiVersion: 1
+
+datasources:
+  - name: Prometheus
+    uid: datacrawlr-prometheus
+    type: prometheus
+    access: proxy
+    url: http://prometheus:9090
+    isDefault: true
+    editable: true
+    jsonData:
+      timeInterval: 15s

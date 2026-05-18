@@ -149,6 +149,18 @@ class BudgetTracker:
                 await self._redis.expire(self._key(), _DAY_TTL_SECONDS)
             except Exception as exc:  # pragma: no cover — pure-Redis path
                 log.warning("budget_redis_record_failed", error=str(exc))
+        # Surface token counts on the Prometheus side so the dashboard
+        # can show cumulative usage + cost without re-implementing the
+        # pricing table. Imported lazily to avoid a hard dep on the
+        # observability layer from the LLM module.
+        try:
+            from datacrawlr.observability.metrics import llm_tokens_total
+
+            llm_tokens_total.labels(model=model, direction="input").inc(input_tokens)
+            llm_tokens_total.labels(model=model, direction="output").inc(output_tokens)
+        except Exception:  # pragma: no cover — never fail the budget on metrics
+            pass
+
         log.info(
             "llm_call_costed",
             model=model,

@@ -141,12 +141,29 @@ class SystemInfoResponse(BaseModel):
     extra: dict[str, Any] = Field(default_factory=dict)
 
 
+class SystemMetricsResponse(BaseModel):
+    """Curated metrics summary the operator UI renders without
+    Prometheus access. The full series live at the un-versioned
+    ``/metrics`` endpoint."""
+
+    model_config = _camel_config()
+
+    datasets_by_source: dict[str, int] = Field(default_factory=dict)
+    crawl_runs_total: dict[str, int] = Field(default_factory=dict)
+    enrichment_errors_total: dict[str, int] = Field(default_factory=dict)
+    normalization_errors_total: int = 0
+    search_requests_total: int = 0
+    search_latency_p95_seconds: float = 0.0
+    llm_tokens_total: dict[str, int] = Field(default_factory=dict)
+
+
 __all__ = [
     "CeleryStats",
     "CountsBlock",
     "CrawlLogResponse",
     "OpenSearchStats",
     "SystemInfoResponse",
+    "SystemMetricsResponse",
     "TakedownRequest",
     "TakedownResponse",
     "TaskAckResponse",

@@ -176,6 +176,45 @@ services:
     networks:
       - datacrawlr_net
 
+  # Phase 11.2 — observability stack. Prometheus scrapes the API's
+  # ``/metrics`` (unversioned) every 15s; Grafana auto-provisions a
+  # Prometheus datasource + the starter dashboard on first boot so
+  # ``http://localhost:3001`` lights up without any manual clicks.
+  prometheus:
+    image: prom/prometheus:v2.55.0
+    container_name: datacrawlr-prometheus
+    command:
+      - "--config.file=/etc/prometheus/prometheus.yml"
+      - "--storage.tsdb.retention.time=30d"
+      - "--web.enable-lifecycle"
+    ports:
+      - "9090:9090"
+    volumes:
+      - ./prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - datacrawlr_prom_data:/prometheus
+    networks:
+      - datacrawlr_net
+
+  grafana:
+    image: grafana/grafana:11.3.0
+    container_name: datacrawlr-grafana
+    environment:
+      GF_SECURITY_ADMIN_USER: admin
+      GF_SECURITY_ADMIN_PASSWORD: admin
+      GF_AUTH_ANONYMOUS_ENABLED: "true"
+      GF_AUTH_ANONYMOUS_ORG_ROLE: Viewer
+      GF_USERS_DEFAULT_THEME: dark
+    ports:
+      - "3001:3000"
+    volumes:
+      - ./grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./grafana/dashboards:/var/lib/grafana/dashboards:ro
+      - datacrawlr_grafana_data:/var/lib/grafana
+    depends_on:
+      - prometheus
+    networks:
+      - datacrawlr_net
+
 networks:
   datacrawlr_net:
     name: datacrawlr_net
@@ -185,3 +224,5 @@ volumes:
   datacrawlr_pg_data:
   datacrawlr_redis_data:
   datacrawlr_os_data:
+  datacrawlr_prom_data:
+  datacrawlr_grafana_data:

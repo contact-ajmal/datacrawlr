@@ -35,6 +35,7 @@ dependencies = [
     "anthropic",
     "openai",
     "beautifulsoup4",
+    "prometheus-client",
 ]
 
 [project.optional-dependencies]

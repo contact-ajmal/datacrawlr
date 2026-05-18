@@ -72,6 +72,13 @@ class EnrichmentPipeline:
             try:
                 current = await enricher.enrich(current)
             except Exception as exc:
+                # Imported here to avoid pulling prometheus_client into
+                # every enricher's import path.
+                from datacrawlr.observability.metrics import (
+                    enrichment_errors_total,
+                )
+
+                enrichment_errors_total.labels(enricher=enricher.name).inc()
                 log.error(
                     "enricher_failed",
                     enricher=enricher.name,
