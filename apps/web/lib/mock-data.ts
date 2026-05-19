@@ -1662,6 +1662,24 @@ export const collections: Collection[] = [
       "multilegal-eu",
       "reddit-dialog-7m",
     ],
+    datasetEntries: [
+      {
+        slug: "wikitext-103-refined",
+        note: "The canonical English baseline. If a fine-tune doesn't pick up the patterns here, your training loop is broken — not the data.",
+      },
+      {
+        slug: "openwebmath-plus",
+        note: "Math reasoning ground truth. Useful even outside math: it forces the model to keep multi-step chains coherent.",
+      },
+      {
+        slug: "stackoverflow-code-pairs",
+        note: "Question/answer code pairs at a scale you can actually train on. Pair with CodeSearchNet for full coverage.",
+      },
+      {
+        slug: "reddit-dialog-7m",
+        note: "The conversational fallback when everything else is too formal. Read the license carefully before shipping anything trained on it.",
+      },
+    ],
     createdAt: "2026-01-12",
     updatedAt: "2026-04-22",
     note: `## Why this list
@@ -1726,6 +1744,20 @@ Performance numbers from these will undershoot what's possible on full-scale cor
       industry: "healthcare",
       audience: "researchers",
     },
+    datasetEntries: [
+      {
+        slug: "medical-notes-synthetic",
+        note: "Only medical NLP corpus I trust without legal review. Synthetic from the ground up.",
+      },
+      {
+        slug: "medical-imagenet-v3",
+        note: "De-identified imaging with documented methodology — read the README, not the marketing.",
+      },
+      {
+        slug: "facemask-crowd",
+        note: "Not strictly clinical, but useful for any model that needs to recognise people-with-coverings without scraping faces.",
+      },
+    ],
     datasetSlugs: [
       "medical-notes-synthetic",
       "medical-imagenet-v3",

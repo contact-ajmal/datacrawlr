@@ -156,6 +156,9 @@ export interface Collection {
   tag: string
   facets?: CollectionFacets
   datasetSlugs: string[]
+  /** Optional per-dataset curator note. The slug here must appear in
+   *  `datasetSlugs`; missing entries fall back to slug-only rendering. */
+  datasetEntries?: { slug: string; note?: string }[]
   /** Markdown body the curator writes about the picks. */
   curatorNote?: string
   /** Legacy alias for `curatorNote`. */
