@@ -24,6 +24,9 @@ const MODALITY_LABEL: Record<Dataset["modality"], string> = {
   video: "Video",
   tabular: "Tabular",
   multimodal: "Multimodal",
+  graph: "Graph",
+  time_series: "Time series",
+  other: "Other",
 }
 
 interface DatasetHeroProps {

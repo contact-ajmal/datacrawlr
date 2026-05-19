@@ -16,20 +16,27 @@ export const metadata: Metadata = {
 }
 
 interface SearchPageProps {
-  searchParams: Promise<{ q?: string }>
+  searchParams: Promise<{ q?: string; page?: string }>
 }
 
+const PAGE_SIZE = 20
+
 export default async function SearchPage({ searchParams }: SearchPageProps) {
-  const { q = "" } = await searchParams
+  const { q = "", page: pageParam } = await searchParams
+  // Tolerate garbage in ?page= — clamp to 1 rather than throwing so a
+  // bad share-link still returns the first page of results.
+  const page = Math.max(1, Number.parseInt(pageParam ?? "1", 10) || 1)
   // Kick the search off on the server but DON'T await it. The promise gets
   // handed to the client component, which `use()`s it inside two Suspense
   // boundaries so the synthesis card and the result list stream into place
   // independently as the response arrives.
-  const initialResultsPromise = searchDatasets(q)
+  const initialResultsPromise = searchDatasets(q, undefined, page, PAGE_SIZE)
   return (
     <PageTransition>
       <SearchPageClient
         query={q}
+        initialPage={page}
+        pageSize={PAGE_SIZE}
         initialResultsPromise={initialResultsPromise}
       />
     </PageTransition>

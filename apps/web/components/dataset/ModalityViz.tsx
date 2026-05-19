@@ -17,6 +17,9 @@ const MODALITY_LABEL: Record<Modality, string> = {
   video: "Video",
   tabular: "Tabular",
   multimodal: "Multimodal",
+  graph: "Graph",
+  time_series: "Time series",
+  other: "Other",
 }
 
 const SEGMENT_OPACITY = [1, 0.62, 0.36, 0.22]

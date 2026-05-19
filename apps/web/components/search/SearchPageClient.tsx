@@ -1,13 +1,14 @@
 "use client"
 
-import { Suspense, use, useEffect, useMemo, useRef, useState } from "react"
-import { useRouter } from "next/navigation"
+import { Suspense, use, useCallback, useEffect, useMemo, useRef, useState } from "react"
+import { useRouter, useSearchParams } from "next/navigation"
 import { Compass, SearchX } from "lucide-react"
 
 import { RefinePanel } from "@/components/ai/RefinePanel"
 import { StaggerChildren } from "@/components/motion/StaggerChildren"
 import { SearchAISynthesis } from "@/components/search/SearchAISynthesis"
 import { SearchFiltersPanel } from "@/components/search/SearchFiltersPanel"
+import { SearchPagination } from "@/components/search/SearchPagination"
 import { SearchResultCard } from "@/components/search/SearchResultCard"
 import {
   type SortMode,
@@ -32,42 +33,47 @@ import {
   useSearchFilters,
 } from "@/lib/stores/search-filters"
 import { buildSynthesis } from "@/lib/synthesis"
-import type { SearchResult } from "@/lib/types"
+import type { SearchResponse, SearchResult } from "@/lib/types"
 
 interface SearchPageClientProps {
   query: string
-  initialResultsPromise: Promise<SearchResult[]>
+  initialPage: number
+  pageSize: number
+  initialResultsPromise: Promise<SearchResponse>
 }
 
 export function SearchPageClient({
   query,
+  initialPage,
+  pageSize,
   initialResultsPromise,
 }: SearchPageClientProps) {
   const router = useRouter()
+  const searchParams = useSearchParams()
   const filters = useSearchFilters()
   const clearAll = useSearchFilters((s) => s.clearAll)
   const [sort, setSort] = useState<SortMode>("relevance")
   const [filtersOpen, setFiltersOpen] = useState(false)
   const [refineOpen, setRefineOpen] = useState(false)
   const [highlightedId, setHighlightedId] = useState<string | null>(null)
-  const [resultCount, setResultCount] = useState<number | null>(null)
+  const [resultMeta, setResultMeta] = useState<{
+    total: number
+    page: number
+  } | null>(null)
+  const [page, setPage] = useState(initialPage)
 
   // `currentPromise` starts with the server's pre-fetched search promise and
-  // gets re-issued every time filters or query change. The two child sections
-  // (synthesis + results) each `use()` it inside their own Suspense boundary
-  // so each can stream into the page independently.
+  // gets re-issued every time filters, query, or page change. The two child
+  // sections (synthesis + results) each `use()` it inside their own Suspense
+  // boundary so each can stream into the page independently.
   const [currentPromise, setCurrentPromise] = useState(initialResultsPromise)
   const isInitialMount = useRef(true)
 
+  // Filter/query changes always send us back to page 1 — otherwise a user
+  // who tweaks a filter can land on an empty page N+1 of the narrower set.
   useEffect(() => {
-    if (isInitialMount.current) {
-      isInitialMount.current = false
-      return
-    }
-    setResultCount(null)
-    setCurrentPromise(searchDatasets(query, toSearchFilters(filters)))
-    // filterPayload is rebuilt inside the effect from the same fields we list
-    // as deps, so explicit deps stay in sync.
+    if (isInitialMount.current) return
+    if (page !== 1) setPage(1)
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [
     query,
@@ -79,6 +85,55 @@ export function SearchPageClient({
     filters.minQuality,
     filters.updatedWithin,
   ])
+
+  useEffect(() => {
+    if (isInitialMount.current) {
+      isInitialMount.current = false
+      return
+    }
+    setResultMeta(null)
+    setCurrentPromise(
+      searchDatasets(query, toSearchFilters(filters), page, pageSize)
+    )
+    // filterPayload is rebuilt inside the effect from the same fields we list
+    // as deps, so explicit deps stay in sync.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [
+    query,
+    page,
+    pageSize,
+    filters.modality,
+    filters.license,
+    filters.source,
+    filters.minSize,
+    filters.maxSize,
+    filters.minQuality,
+    filters.updatedWithin,
+  ])
+
+  // Mirror `page` into the URL so the back button + share-links work. The
+  // first page is the canonical URL (no `?page=1` noise); deeper pages
+  // get `?page=N`. Other params (q, filters) are left untouched.
+  useEffect(() => {
+    if (isInitialMount.current) return
+    const params = new URLSearchParams(searchParams.toString())
+    if (page <= 1) params.delete("page")
+    else params.set("page", String(page))
+    const qs = params.toString()
+    router.replace(`/search${qs ? `?${qs}` : ""}`, { scroll: false })
+    // We deliberately omit searchParams from deps — Next replaces the
+    // searchParams instance on every render, which would loop forever.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [page, router])
+
+  const onPageChange = useCallback((next: number) => {
+    setPage(next)
+    if (typeof window !== "undefined") {
+      // Jump back to the top of the results list so the user can see the
+      // first card on the new page without scrolling.
+      window.scrollTo({ top: 0, behavior: "smooth" })
+    }
+  }, [])
 
   const onCitationClick = (id: string) => {
     const el = document.getElementById(`result-${id}`)
@@ -95,7 +150,7 @@ export function SearchPageClient({
     <>
       <SearchSubHeader
         query={query}
-        resultCount={resultCount}
+        resultCount={resultMeta?.total ?? null}
         sort={sort}
         onSortChange={setSort}
         onOpenFilters={() => setFiltersOpen(true)}
@@ -128,7 +183,8 @@ export function SearchPageClient({
                 highlightedId={highlightedId}
                 onClearFilters={clearAll}
                 onBrowseTrending={() => router.push("/")}
-                onResolved={setResultCount}
+                onResolved={setResultMeta}
+                onPageChange={onPageChange}
               />
             </Suspense>
           </section>
@@ -156,16 +212,16 @@ export function SearchPageClient({
 }
 
 interface SynthesisPaneProps {
-  promise: Promise<SearchResult[]>
+  promise: Promise<SearchResponse>
   query: string
   onCitationClick: (id: string) => void
 }
 
 function SynthesisPane({ promise, query, onCitationClick }: SynthesisPaneProps) {
-  const rawResults = use(promise)
+  const response = use(promise)
   const synthesis = useMemo(
-    () => buildSynthesis(query, rawResults),
-    [query, rawResults]
+    () => buildSynthesis(query, response.results),
+    [query, response.results]
   )
   return (
     <SearchAISynthesis synthesis={synthesis} onCitationClick={onCitationClick} />
@@ -173,13 +229,14 @@ function SynthesisPane({ promise, query, onCitationClick }: SynthesisPaneProps) 
 }
 
 interface ResultsPaneProps {
-  promise: Promise<SearchResult[]>
+  promise: Promise<SearchResponse>
   query: string
   sort: SortMode
   highlightedId: string | null
   onClearFilters: () => void
   onBrowseTrending: () => void
-  onResolved: (count: number) => void
+  onResolved: (meta: { total: number; page: number }) => void
+  onPageChange: (page: number) => void
 }
 
 function ResultsPane({
@@ -190,13 +247,17 @@ function ResultsPane({
   onClearFilters,
   onBrowseTrending,
   onResolved,
+  onPageChange,
 }: ResultsPaneProps) {
-  const rawResults = use(promise)
-  const results = useMemo(() => sortResults(rawResults, sort), [rawResults, sort])
+  const response = use(promise)
+  const results = useMemo(
+    () => sortResults(response.results, sort),
+    [response.results, sort]
+  )
 
   useEffect(() => {
-    onResolved(rawResults.length)
-  }, [rawResults, onResolved])
+    onResolved({ total: response.total, page: response.page })
+  }, [response.total, response.page, onResolved])
 
   if (results.length === 0) {
     return (
@@ -220,17 +281,25 @@ function ResultsPane({
   }
 
   return (
-    <StaggerChildren as="ol" className="space-y-4" inView={false}>
-      {results.map((r, i) => (
-        <SearchResultCard
-          key={r.id}
-          result={r}
-          index={i}
-          query={query}
-          highlighted={highlightedId === r.id}
-        />
-      ))}
-    </StaggerChildren>
+    <>
+      <StaggerChildren as="ol" className="space-y-4" inView={false}>
+        {results.map((r, i) => (
+          <SearchResultCard
+            key={r.id}
+            result={r}
+            index={i}
+            query={query}
+            highlighted={highlightedId === r.id}
+          />
+        ))}
+      </StaggerChildren>
+      <SearchPagination
+        page={response.page}
+        pageSize={response.pageSize}
+        total={response.total}
+        onPageChange={onPageChange}
+      />
+    </>
   )
 }
 

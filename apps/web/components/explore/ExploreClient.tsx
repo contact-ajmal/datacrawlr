@@ -28,6 +28,9 @@ const ALL_MODALITIES: Modality[] = [
   "video",
   "tabular",
   "multimodal",
+  "graph",
+  "time_series",
+  "other",
 ]
 const ALL_EDGE_KINDS: GraphEdge["kind"][] = [
   "derived",

@@ -20,10 +20,12 @@ import * as mock from "./mock-data"
 import type {
   Collection,
   Dataset,
+  DatasetSuggestion,
+  DomainStat,
   GraphEdge,
   GraphNode,
   SearchFilters,
-  SearchResult,
+  SearchResponse,
 } from "./types"
 
 const useMock = process.env.NEXT_PUBLIC_USE_MOCK_DATA === "true"
@@ -37,10 +39,12 @@ export interface PublicStats {
 
 export async function searchDatasets(
   q: string,
-  filters?: SearchFilters
-): Promise<SearchResult[]> {
-  if (useMock) return mock.searchDatasets(q, filters)
-  return api.searchDatasets(q, filters)
+  filters?: SearchFilters,
+  page = 1,
+  pageSize = 20
+): Promise<SearchResponse> {
+  if (useMock) return mock.searchDatasets(q, filters, page, pageSize)
+  return api.searchDatasets(q, filters, page, pageSize)
 }
 
 export async function getDatasetBySlug(slug: string): Promise<Dataset | null> {
@@ -76,6 +80,54 @@ export async function getRecentlyUpdated(limit = 6): Promise<Dataset[]> {
 export async function getDatasets(limit = 100): Promise<Dataset[]> {
   if (useMock) return mock.datasets.slice(0, limit)
   return api.getDatasets(limit)
+}
+
+export async function suggestDatasets(
+  q: string,
+  limit = 8
+): Promise<DatasetSuggestion[]> {
+  if (q.length < 2) return []
+  if (useMock) {
+    const needle = q.trim().toLowerCase()
+    return mock.datasets
+      .filter(
+        (d) =>
+          d.name.toLowerCase().includes(needle) ||
+          d.tags.some((t) => t.toLowerCase().includes(needle))
+      )
+      .slice(0, limit)
+      .map((d) => ({
+        slug: d.slug,
+        name: d.name,
+        modality: d.modality,
+        sourcePlatform: d.sources[0]?.provider ?? "other",
+        description: d.description,
+        popularityScore: d.popularity,
+      }))
+  }
+  return api.suggestDatasets(q, limit)
+}
+
+export async function getDomainStats(): Promise<DomainStat[]> {
+  if (useMock) {
+    // Cheap rollup over the fixture dataset so the UI has real numbers in
+    // mock mode. Mirrors the static grouping the backend exposes.
+    const byModality = new Map<string, number>()
+    for (const d of mock.datasets) {
+      byModality.set(d.modality, (byModality.get(d.modality) ?? 0) + 1)
+    }
+    const get = (m: string) => byModality.get(m) ?? 0
+    return [
+      { slug: "nlp", label: "NLP", icon: "file-text", count: get("text"), modalities: ["text"] },
+      { slug: "cv", label: "Computer Vision", icon: "image", count: get("image") + get("video"), modalities: ["image", "video"] },
+      { slug: "audio", label: "Audio & Speech", icon: "mic", count: get("audio"), modalities: ["audio"] },
+      { slug: "tabular", label: "Tabular", icon: "table", count: get("tabular"), modalities: ["tabular"] },
+      { slug: "multimodal", label: "Multimodal", icon: "layers", count: get("multimodal"), modalities: ["multimodal"] },
+      { slug: "time-series", label: "Time series", icon: "activity", count: get("time_series"), modalities: ["time_series"] },
+      { slug: "graph", label: "Graph", icon: "git-branch", count: get("graph"), modalities: ["graph"] },
+    ]
+  }
+  return api.getDomainStats()
 }
 
 export async function getStats(): Promise<PublicStats | null> {

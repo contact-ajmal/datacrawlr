@@ -1,7 +1,7 @@
 import type { Metadata } from "next"
 
+import { DomainGrid } from "@/components/discovery/DomainGrid"
 import { DiscoverySection } from "@/components/marketing/DiscoverySection"
-import { FeaturedCategories } from "@/components/marketing/FeaturedCategories"
 import { Hero } from "@/components/marketing/Hero"
 import { HomeCTA } from "@/components/marketing/HomeCTA"
 import { SectionFade } from "@/components/marketing/SectionFade"
@@ -34,7 +34,7 @@ export default async function Home() {
   const [trending, recentlyUpdated, pool, stats] = await Promise.all([
     getTrendingDatasets(8).catch(() => []),
     getRecentlyUpdated(3).catch(() => []),
-    getDatasets(200).catch(() => []),
+    getDatasets(100).catch(() => []),
     getStats().catch(() => null),
   ])
   const underrated = pool
@@ -53,7 +53,7 @@ export default async function Home() {
         <StatsStrip stats={stats} />
       </SectionFade>
       <SectionFade>
-        <FeaturedCategories />
+        <DomainGrid />
       </SectionFade>
       <SectionFade>
         <TrendingRail datasets={trending} />

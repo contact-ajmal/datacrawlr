@@ -27,7 +27,7 @@ export async function generateMetadata({
   params,
 }: CollectionPageProps): Promise<Metadata> {
   const { slug } = await params
-  const c = await getCollectionBySlug(slug)
+  const c = await getCollectionBySlug(slug).catch(() => null)
   if (!c) return { title: "Collection not found" }
   return {
     title: c.title,
@@ -41,7 +41,9 @@ export async function generateMetadata({
 
 export default async function CollectionPage({ params }: CollectionPageProps) {
   const { slug } = await params
-  const collection = await getCollectionBySlug(slug)
+  // 5xx from the collections endpoint → treat like not-found rather than
+  // bouncing the user into the route error boundary.
+  const collection = await getCollectionBySlug(slug).catch(() => null)
   if (!collection) notFound()
 
   // Tolerate per-dataset fetch failures so a single missing slug (or an
@@ -58,7 +60,7 @@ export default async function CollectionPage({ params }: CollectionPageProps) {
   const related = await getCollectionsByCurator(
     collection.curator.id,
     collection.slug
-  )
+  ).catch(() => [])
 
   return (
     <main id="main">

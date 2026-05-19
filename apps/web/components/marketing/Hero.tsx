@@ -1,12 +1,14 @@
 "use client"
 
-import { type FormEvent, useState } from "react"
-import { useRouter } from "next/navigation"
+import { useRef } from "react"
 import { motion } from "framer-motion"
-import { ArrowRight, Search } from "lucide-react"
 
+import {
+  LiveSearchInput,
+  type LiveSearchInputHandle,
+} from "@/components/search/LiveSearchInput"
 import { Badge } from "@/components/ui/badge"
-import { Button } from "@/components/ui/button"
+import { useScrollY } from "@/hooks/use-scroll-y"
 
 const SUGGESTIONS = [
   "medical imaging",
@@ -22,21 +24,13 @@ const WORD_DELAY = 0.03
 const LINE_2_OFFSET = 0.05
 
 export function Hero() {
-  const router = useRouter()
-  const [query, setQuery] = useState("")
-
-  const onSubmit = (e: FormEvent<HTMLFormElement>) => {
-    e.preventDefault()
-    const q = query.trim()
-    if (!q) return
-    router.push(`/search?q=${encodeURIComponent(q)}`)
-  }
+  const searchRef = useRef<LiveSearchInputHandle | null>(null)
 
   return (
     <section className="bg-hero-gradient relative flex min-h-[85vh] items-center justify-center overflow-hidden px-6 py-24">
-      <Orb size={400} top="8%" left="6%" delay={0} duration={14} opacity={0.07} />
-      <Orb size={300} top="62%" left="68%" delay={2.5} duration={16} opacity={0.06} />
-      <Orb size={250} top="18%" left="72%" delay={5} duration={12} opacity={0.05} />
+      <Orb size={400} top="8%" left="6%" delay={0} duration={14} opacity={0.06} parallax={0.1} />
+      <Orb size={300} top="62%" left="68%" delay={2.5} duration={16} opacity={0.05} parallax={0.07} />
+      <Orb size={250} top="18%" left="72%" delay={5} duration={12} opacity={0.04} parallax={0.13} />
 
       <div className="relative z-10 mx-auto max-w-3xl text-center">
         <motion.p
@@ -70,7 +64,7 @@ export function Hero() {
                 className="inline-block"
               >
                 {word}
-                {i < LINE_1.length - 1 ? " " : ""}
+                {i < LINE_1.length - 1 ? " " : ""}
               </motion.span>
             ))}
           </div>
@@ -88,7 +82,7 @@ export function Hero() {
                 className="inline-block"
               >
                 {word}
-                {i < LINE_2.length - 1 ? " " : ""}
+                {i < LINE_2.length - 1 ? " " : ""}
               </motion.span>
             ))}
           </div>
@@ -104,33 +98,14 @@ export function Hero() {
           — with AI summaries that tell you what to actually use.
         </motion.p>
 
-        <motion.form
-          onSubmit={onSubmit}
+        <motion.div
           initial={{ opacity: 0, y: 16 }}
           animate={{ opacity: 1, y: 0 }}
           transition={{ duration: 0.5, delay: 0.65, ease: "easeOut" }}
           className="mt-10"
         >
-          <div className="bg-elevated border-subtle focus-within:border-accent focus-within:ring-accent-glow flex h-16 items-center gap-2 rounded-xl border p-2 transition-all duration-150 focus-within:ring-2">
-            <Search
-              className="text-tertiary ml-3 size-5 shrink-0"
-              aria-hidden="true"
-            />
-            <input
-              type="text"
-              value={query}
-              onChange={(e) => setQuery(e.target.value)}
-              placeholder="Find datasets for anything…"
-              aria-label="Search datasets"
-              data-primary-search="true"
-              className="text-primary text-lead placeholder:text-tertiary flex-1 border-0 bg-transparent outline-none focus:ring-0"
-            />
-            <Button type="submit" size="lg" className="h-12 px-6">
-              Search
-              <ArrowRight className="size-4" aria-hidden="true" />
-            </Button>
-          </div>
-        </motion.form>
+          <LiveSearchInput ref={searchRef} size="lg" />
+        </motion.div>
 
         <motion.div
           initial={{ opacity: 0, y: 16 }}
@@ -147,7 +122,7 @@ export function Hero() {
                 key={s}
                 type="button"
                 whileTap={{ scale: 0.96 }}
-                onClick={() => setQuery(s)}
+                onClick={() => searchRef.current?.setQuery(s)}
                 className="cursor-pointer"
                 aria-label={`Try search: ${s}`}
               >
@@ -170,6 +145,7 @@ function Orb({
   delay,
   duration,
   opacity,
+  parallax,
 }: {
   size: number
   top: string
@@ -177,12 +153,27 @@ function Orb({
   delay: number
   duration: number
   opacity: number
+  parallax: number
 }) {
+  // Couple the orb's vertical offset to scroll position so the hero feels
+  // physical without resorting to a heavier parallax library. `parallax` is
+  // a multiplier (~0.05–0.15) tuned per-orb so the further-back ones drift
+  // less than the closer ones.
+  const scrollY = useScrollY()
+  const scrollOffset = scrollY * parallax
+
   return (
     <motion.div
       aria-hidden="true"
       className="bg-accent pointer-events-none absolute rounded-full blur-3xl"
-      style={{ width: size, height: size, top, left, opacity }}
+      style={{
+        width: size,
+        height: size,
+        top,
+        left,
+        opacity,
+        transform: `translateY(${scrollOffset}px)`,
+      }}
       animate={{ y: [0, -30, 0] }}
       transition={{
         duration,

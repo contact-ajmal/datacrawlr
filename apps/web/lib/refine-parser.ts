@@ -13,6 +13,9 @@ const MODALITY_VALUES: Modality[] = [
   "video",
   "tabular",
   "multimodal",
+  "graph",
+  "time_series",
+  "other",
 ]
 
 const SOURCE_ALIASES: Record<string, SourceProvider> = {

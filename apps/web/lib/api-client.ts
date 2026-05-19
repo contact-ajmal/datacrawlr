@@ -24,9 +24,12 @@ import type {
   Collection,
   Curator,
   Dataset,
+  DatasetSuggestion,
+  DomainStat,
   GraphEdge,
   GraphNode,
   SearchFilters,
+  SearchResponse,
   SearchResult,
 } from "./types"
 
@@ -47,6 +50,11 @@ const REVALIDATE = {
   list: 300,
   stats: 600,
   collection: 300,
+  // Suggestion/domain endpoints are cached on the backend (Redis) so we
+  // can keep these short on the Next.js side and lean on the upstream
+  // cache for de-duping bursts.
+  suggest: 30,
+  domains: 300,
 } as const
 
 export interface PublicStats {
@@ -75,7 +83,12 @@ async function apiFetch<T>(
 }
 
 export const searchDatasets = cache(
-  async (q: string, filters?: SearchFilters): Promise<SearchResult[]> => {
+  async (
+    q: string,
+    filters?: SearchFilters,
+    page = 1,
+    pageSize = 20
+  ): Promise<SearchResponse> => {
     const params = new URLSearchParams({ q })
     filters?.modality?.forEach((m) => params.append("modality", m))
     filters?.license?.forEach((l) => params.append("license_type", l))
@@ -88,12 +101,20 @@ export const searchDatasets = cache(
       params.set("minQuality", String(filters.minQuality))
     if (filters?.updatedWithin)
       params.set("updatedWithin", filters.updatedWithin)
+    params.set("page", String(Math.max(1, page)))
+    // Backend caps pageSize at 100; clamp here so the URL is always legal.
+    params.set("pageSize", String(Math.min(100, Math.max(1, pageSize))))
 
     const data = await apiFetch<{
       results: SearchResult[]
       total: number
     }>(`/search/?${params}`, REVALIDATE.search)
-    return data?.results ?? []
+    return {
+      results: data?.results ?? [],
+      total: data?.total ?? 0,
+      page: Math.max(1, page),
+      pageSize: Math.min(100, Math.max(1, pageSize)),
+    }
   }
 )
 
@@ -151,8 +172,11 @@ export const getRecentlyUpdated = cache(async (limit = 6): Promise<Dataset[]> =>
 })
 
 export const getDatasets = cache(async (limit = 100): Promise<Dataset[]> => {
+  // Backend caps /datasets/ at 100 per page. Clamp here so callers can
+  // ask for a generous number without worrying about 422.
+  const safeLimit = Math.min(Math.max(limit, 1), 100)
   const data = await apiFetch<{ items: Dataset[]; total: number }>(
-    `/datasets/?limit=${limit}&sort=popular`,
+    `/datasets/?limit=${safeLimit}&sort=popular`,
     REVALIDATE.list
   )
   return data?.items ?? []
@@ -160,6 +184,30 @@ export const getDatasets = cache(async (limit = 100): Promise<Dataset[]> => {
 
 export const getStats = cache(async (): Promise<PublicStats | null> => {
   return apiFetch<PublicStats>(`/stats`, REVALIDATE.stats)
+})
+
+// Type-ahead suggestions are not wrapped with `cache()` — they're called per
+// keystroke from a client component, so React's per-request dedupe doesn't
+// help. Server-side revalidate + Redis on the backend handle the burst.
+export async function suggestDatasets(
+  q: string,
+  limit = 8
+): Promise<DatasetSuggestion[]> {
+  if (q.length < 2) return []
+  const params = new URLSearchParams({ q, limit: String(limit) })
+  const data = await apiFetch<DatasetSuggestion[]>(
+    `/search/suggest?${params}`,
+    REVALIDATE.suggest
+  )
+  return data ?? []
+}
+
+export const getDomainStats = cache(async (): Promise<DomainStat[]> => {
+  const data = await apiFetch<DomainStat[]>(
+    `/stats/domains`,
+    REVALIDATE.domains
+  )
+  return data ?? []
 })
 
 // --------------------------------------------------------------------------

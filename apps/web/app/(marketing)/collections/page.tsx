@@ -15,7 +15,10 @@ export const metadata: Metadata = {
 }
 
 export default async function CollectionsIndexPage() {
-  const collections = await getCollections()
+  // The /v1/collections endpoint can be unavailable (missing migration, API
+  // restart, etc). Fall back to an empty list so the marketing chrome still
+  // renders instead of dropping the user into the route error boundary.
+  const collections = await getCollections().catch(() => [])
   return (
     <main id="main">
       <header className="border-subtle border-b py-20">
@@ -42,11 +45,17 @@ export default async function CollectionsIndexPage() {
       </header>
 
       <section className="mx-auto max-w-7xl px-4 py-16 md:px-6">
-        <div className="grid grid-cols-1 gap-6 md:grid-cols-2 lg:grid-cols-3">
-          {collections.map((c) => (
-            <CollectionCard key={c.id} collection={c} />
-          ))}
-        </div>
+        {collections.length === 0 ? (
+          <p className="text-tertiary text-body text-center">
+            No collections published yet. Check back soon.
+          </p>
+        ) : (
+          <div className="grid grid-cols-1 gap-6 md:grid-cols-2 lg:grid-cols-3">
+            {collections.map((c) => (
+              <CollectionCard key={c.id} collection={c} />
+            ))}
+          </div>
+        )}
       </section>
     </main>
   )

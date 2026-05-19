@@ -6,6 +6,7 @@ import { Menu, Search } from "lucide-react"
 
 import { Wordmark } from "@/components/brand/Wordmark"
 import { ThemeToggle } from "@/components/layout/ThemeToggle"
+import { LiveSearchInput } from "@/components/search/LiveSearchInput"
 import { Kbd } from "@/components/shared/Kbd"
 import { Button } from "@/components/ui/button"
 import {
@@ -65,8 +66,8 @@ export function TopBar() {
           <Wordmark size="md" />
         </Link>
 
-        <div className="hidden flex-1 justify-center md:flex">
-          <SearchTrigger onOpen={openPalette} />
+        <div className="hidden max-w-md flex-1 justify-center md:flex">
+          <LiveSearchInput size="md" placeholder="Search datasets…" />
         </div>
 
         <nav className="hidden items-center gap-1 md:flex">
@@ -154,21 +155,6 @@ export function TopBar() {
         </div>
       </div>
     </header>
-  )
-}
-
-function SearchTrigger({ onOpen }: { onOpen: () => void }) {
-  return (
-    <button
-      type="button"
-      onClick={onOpen}
-      aria-label="Search datasets — opens command palette"
-      className="bg-elevated border-subtle text-tertiary hover:border-strong inline-flex h-9 w-80 items-center gap-2 rounded-md border px-3 text-caption transition-colors"
-    >
-      <Search className="size-4" aria-hidden="true" />
-      <span className="flex-1 text-left">Search datasets…</span>
-      <Kbd>⌘K</Kbd>
-    </button>
   )
 }
 

@@ -16,6 +16,23 @@ export type SourceProvider =
   | "paper"
   | "blog"
 
+// The backend's full source enum is wider than the legacy frontend list.
+// We accept any string (so unknown platforms render gracefully) and surface
+// the common ones for autocomplete.
+export type SourcePlatform =
+  | "huggingface"
+  | "kaggle"
+  | "openml"
+  | "zenodo"
+  | "figshare"
+  | "dataverse"
+  | "ckan"
+  | "github"
+  | "schema_org"
+  | "arxiv"
+  | "other"
+  | (string & {})
+
 export type WarningLevel = "info" | "warn" | "danger"
 
 export interface Source {
@@ -96,6 +113,18 @@ export type SearchResult = Dataset & {
   matchScore: number
 }
 
+/**
+ * One page of search results plus enough metadata to render a pager.
+ * `total` is the full count across all pages; the component layer
+ * derives `Math.ceil(total / pageSize)` for page-count.
+ */
+export interface SearchResponse {
+  results: SearchResult[]
+  total: number
+  page: number
+  pageSize: number
+}
+
 export interface Curator {
   id: string
   name: string
@@ -114,4 +143,22 @@ export interface Collection {
   createdAt: string
   updatedAt: string
   note: string
+}
+
+export interface DatasetSuggestion {
+  slug: string
+  name: string
+  modality: Modality
+  sourcePlatform: SourcePlatform
+  description: string
+  popularityScore: number
+}
+
+export interface DomainStat {
+  slug: string
+  label: string
+  /** Lucide icon name as a string (resolved client-side via a registry). */
+  icon: string
+  count: number
+  modalities: Modality[]
 }

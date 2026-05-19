@@ -7,6 +7,7 @@ import type {
   GraphNode,
   SchemaField,
   SearchFilters,
+  SearchResponse,
   SearchResult,
 } from "./types"
 
@@ -1449,15 +1450,30 @@ export function getDatasetBySlug(slug: string): Dataset | null {
   return datasets.find((d) => d.slug === slug) ?? null
 }
 
-export function searchDatasets(query: string, filters?: SearchFilters): SearchResult[] {
+export function searchDatasets(
+  query: string,
+  filters?: SearchFilters,
+  page = 1,
+  pageSize = 20
+): SearchResponse {
   const q = query.trim().toLowerCase()
   const tokens = q.split(/\s+/).filter(Boolean)
 
-  return datasets
+  const all = datasets
     .filter((d) => matchesFilters(d, filters))
     .map((d) => scoreDataset(d, tokens, q))
     .filter((r) => r.matchScore > 0 || tokens.length === 0)
     .sort((a, b) => b.matchScore - a.matchScore)
+
+  const safePage = Math.max(1, page)
+  const safeSize = Math.max(1, pageSize)
+  const start = (safePage - 1) * safeSize
+  return {
+    results: all.slice(start, start + safeSize),
+    total: all.length,
+    page: safePage,
+    pageSize: safeSize,
+  }
 }
 
 export function getRelatedDatasets(slug: string, limit = 6): Dataset[] {
