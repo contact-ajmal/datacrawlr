@@ -157,10 +157,41 @@ class SystemMetricsResponse(BaseModel):
     llm_tokens_total: dict[str, int] = Field(default_factory=dict)
 
 
+class LLMBudgetWindow(BaseModel):
+    """One row of the budget table — minute or day."""
+
+    model_config = _camel_config()
+
+    used: int
+    limit: int
+    remaining: int
+
+
+class LLMBudgetResponse(BaseModel):
+    """Reply to ``GET /v1/admin/llm/budget``.
+
+    ``minuteResetsAt`` / ``dayResetsAt`` are the next wall-clock
+    boundaries the operator can plan against — the per-minute counter
+    rolls over at the next ``HH:MM:00``, the per-day counter at
+    midnight UTC.
+    """
+
+    model_config = _camel_config()
+
+    provider: str
+    model: str
+    per_minute: LLMBudgetWindow
+    per_day: LLMBudgetWindow
+    minute_resets_at: datetime
+    day_resets_at: datetime
+
+
 __all__ = [
     "CeleryStats",
     "CountsBlock",
     "CrawlLogResponse",
+    "LLMBudgetResponse",
+    "LLMBudgetWindow",
     "OpenSearchStats",
     "SystemInfoResponse",
     "SystemMetricsResponse",

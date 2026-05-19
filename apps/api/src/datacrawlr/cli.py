@@ -561,19 +561,28 @@ def generate_summaries_cmd(
         "--limit",
         help="Stop after this many successful summaries (handy for budget capping).",
     ),
+    model: str | None = typer.Option(
+        None,
+        "--model",
+        help=(
+            "Override settings.LLM_MODEL for this run "
+            "(e.g. 'deepseek/deepseek-r1:free' or 'meta-llama/llama-3.3-70b-instruct:free')."
+        ),
+    ),
 ) -> None:
     """Generate AI summaries + insights in bulk.
 
-    Respects the global daily budget — once the cap is hit the loop stops
-    automatically. With ``LLM_PROVIDER=none`` (default) every row gets
-    the deterministic placeholder summary, which is useful for smoke-
-    testing the persistence path without spending money.
+    Respects both budgets — the OpenRouter request-count
+    :class:`LLMBudget` (20/min, 200/day defaults) and the paid-provider
+    USD :class:`BudgetTracker`. When either gate denies a call the
+    loop logs + skips that row; the next scheduled run picks it up.
     """
     asyncio.run(
         _generate_summaries(
             missing_only=missing_only,
             batch_size=batch_size,
             limit=limit,
+            model_override=model,
         )
     )
 
@@ -583,20 +592,33 @@ async def _generate_summaries(
     missing_only: bool,
     batch_size: int,
     limit: int | None,
+    model_override: str | None,
 ) -> None:
+    from rich.progress import (
+        BarColumn,
+        MofNCompleteColumn,
+        Progress,
+        SpinnerColumn,
+        TextColumn,
+        TimeElapsedColumn,
+    )
     from sqlalchemy import func, select
 
     from datacrawlr.enrichment.ai_summary import AISummaryEnricher
     from datacrawlr.enrichment.budget import BudgetTracker
     from datacrawlr.enrichment.llm_client import get_llm
+    from datacrawlr.enrichment.rate_budget import LLMBudget
     from datacrawlr.models.dataset import Dataset
     from datacrawlr.models.orm import DatasetRow
 
     settings = get_settings()
     sm = get_sessionmaker()
     client = get_llm()
+    if model_override:
+        client.model = model_override
     budget = BudgetTracker(daily_limit_usd=settings.llm_daily_budget_usd)
-    enricher = AISummaryEnricher(client=client, budget=budget)
+    rate_budget = LLMBudget()
+    enricher = AISummaryEnricher(client=client, budget=budget, rate_budget=rate_budget)
 
     async with sm() as session:
         count_stmt = select(func.count()).select_from(DatasetRow)
@@ -611,58 +633,84 @@ async def _generate_summaries(
     console.print(
         f"Summarizing [bold]{total}[/] dataset(s) via "
         f"[cyan]{settings.llm_provider}:{client.model}[/] "
-        f"(budget=${settings.llm_daily_budget_usd:.2f}/day)"
+        f"(req-budget {settings.llm_per_minute_budget}/min, "
+        f"{settings.llm_daily_request_budget}/day; "
+        f"usd-budget ${settings.llm_daily_budget_usd:.2f}/day)"
     )
 
     written = 0
     skipped = 0
+    failed = 0
     last_id: Any = None
+    target = min(total, limit) if limit is not None else total
 
-    while True:
-        async with sm() as session:
-            stmt = select(DatasetRow).order_by(DatasetRow.id).limit(batch_size)
-            if missing_only:
-                stmt = stmt.where(DatasetRow.ai_summary.is_(None))
-            if last_id is not None:
-                stmt = stmt.where(DatasetRow.id > last_id)
+    progress = Progress(
+        SpinnerColumn(),
+        TextColumn("[progress.description]{task.description}"),
+        BarColumn(bar_width=None),
+        MofNCompleteColumn(),
+        TimeElapsedColumn(),
+        console=console,
+        transient=False,
+    )
 
-            rows = list((await session.execute(stmt)).scalars().all())
-            if not rows:
+    with progress:
+        bar = progress.add_task("Generating summaries", total=target)
+        while True:
+            async with sm() as session:
+                stmt = select(DatasetRow).order_by(DatasetRow.id).limit(batch_size)
+                if missing_only:
+                    stmt = stmt.where(DatasetRow.ai_summary.is_(None))
+                if last_id is not None:
+                    stmt = stmt.where(DatasetRow.id > last_id)
+
+                rows = list((await session.execute(stmt)).scalars().all())
+                if not rows:
+                    break
+
+                budget_hit = False
+                for row in rows:
+                    if limit is not None and written >= limit:
+                        break
+                    if await budget.remaining() <= 0:
+                        budget_hit = True
+                        break
+                    dataset = Dataset.model_validate(row, from_attributes=True)
+                    try:
+                        enriched = await enricher.enrich(dataset)
+                    except Exception as exc:
+                        failed += 1
+                        log.warning("generate_summary_failed", slug=row.slug, error=str(exc))
+                        progress.update(bar, advance=1)
+                        continue
+                    summary_same = enriched.ai_summary == row.ai_summary
+                    insights_same = enriched.ai_insights == row.ai_insights
+                    if summary_same and insights_same:
+                        skipped += 1
+                    else:
+                        row.ai_summary = enriched.ai_summary
+                        row.ai_insights = enriched.ai_insights
+                        written += 1
+                    progress.update(bar, advance=1)
+
+                await session.commit()
+                last_id = rows[-1].id
+
+            if budget_hit:
+                console.print(
+                    "[yellow]daily USD budget exhausted — stopping. "
+                    "Re-run tomorrow or raise LLM_DAILY_BUDGET_USD.[/]"
+                )
+                break
+            if limit is not None and written >= limit:
                 break
 
-            budget_hit = False
-            for row in rows:
-                if limit is not None and written >= limit:
-                    break
-                if await budget.remaining() <= 0:
-                    budget_hit = True
-                    break
-                dataset = Dataset.model_validate(row, from_attributes=True)
-                enriched = await enricher.enrich(dataset)
-                summary_same = enriched.ai_summary == row.ai_summary
-                insights_same = enriched.ai_insights == row.ai_insights
-                if summary_same and insights_same:
-                    skipped += 1
-                    continue
-                row.ai_summary = enriched.ai_summary
-                row.ai_insights = enriched.ai_insights
-                written += 1
-
-            await session.commit()
-            last_id = rows[-1].id
-
-        if budget_hit:
-            console.print(
-                "[yellow]daily budget exhausted — stopping. "
-                "Re-run after midnight UTC or raise LLM_DAILY_BUDGET_USD.[/]"
-            )
-            break
-        if limit is not None and written >= limit:
-            break
-
+    rate_status = await rate_budget.status()
     console.print(
         f"[green]done.[/] summarized={written} skipped={skipped} "
-        f"remaining_budget=${(await budget.remaining()):.4f}"
+        f"failed={failed} "
+        f"day_used={rate_status.per_day_used}/{rate_status.per_day_limit} "
+        f"usd_remaining=${(await budget.remaining()):.4f}"
     )
 
 

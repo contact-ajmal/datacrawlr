@@ -211,8 +211,24 @@ async def _embed_inner(
 # --------------------------------------------------------------------------
 
 
-@app.task(name="enrich.ai_summary", rate_limit="60/m")  # type: ignore[untyped-decorator]
-def ai_summary_task(dataset_id: str) -> dict[str, Any]:
+@app.task(  # type: ignore[untyped-decorator]
+    name="enrich.ai_summary",
+    # Match the LLMBudget per-minute ceiling (default 18/min). The
+    # request-count budget is the source of truth; this is the second
+    # belt — Celery declines work past 18/min/worker even if the
+    # caller batched.
+    rate_limit="18/m",
+    bind=True,
+    max_retries=3,
+    # Transient httpx + asyncio.Timeout failures get backoff-retried;
+    # 4xx ValueErrors from the budget gate are *not* retried — they
+    # mean "drop this work and let the next scheduled run try again
+    # after the window resets".
+    autoretry_for=(ConnectionError, TimeoutError),
+    retry_backoff=True,
+    retry_jitter=True,
+)
+def ai_summary_task(self: Any, dataset_id: str) -> dict[str, Any]:
     """Generate ``ai_summary`` + ``ai_insights`` for one dataset.
 
     Rate-limited at 60/min/worker so a backfill can't accidentally drain

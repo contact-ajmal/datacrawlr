@@ -24,6 +24,7 @@ from typing import ClassVar
 from datacrawlr.enrichment.budget import BudgetTracker
 from datacrawlr.enrichment.llm_client import LLMClient, get_llm
 from datacrawlr.enrichment.pipeline import Enricher
+from datacrawlr.enrichment.rate_budget import LLMBudget
 from datacrawlr.models.dataset import Dataset
 from datacrawlr.settings import get_settings
 from datacrawlr.utils.logger import get_logger
@@ -92,10 +93,12 @@ class AISummaryEnricher(Enricher):
         *,
         client: LLMClient | None = None,
         budget: BudgetTracker | None = None,
+        rate_budget: LLMBudget | None = None,
         max_tokens: int = 600,
     ) -> None:
         self._client = client
         self._budget = budget
+        self._rate_budget = rate_budget
         self._max_tokens = max_tokens
 
     # ------------------------------------------------------------------
@@ -110,8 +113,24 @@ class AISummaryEnricher(Enricher):
 
         client = self._client or get_llm()
         budget = self._budget or _default_budget()
+        rate_budget = self._rate_budget or _default_rate_budget()
 
-        # 2. Budget gate.
+        # 2a. Request-count gate (free-tier / shared with paid).
+        # The atomic INCR happens inside ``try_acquire`` so even when
+        # this check passes, the counter has *already* been bumped —
+        # we deliberately count the call before the LLM round-trip
+        # so a crash mid-call still consumes its budget slot.
+        if not await rate_budget.try_acquire():
+            log.warning(
+                "ai_summary_rate_budget_exhausted",
+                slug=dataset.slug,
+                model=client.model,
+            )
+            return dataset
+
+        # 2b. USD-spend gate for paid providers. Free-tier OpenRouter
+        # / NoOp consumers fall through cheaply (the pricing table
+        # returns zero for unknown models the operator passed through).
         if not await budget.has_budget(
             model=client.model,
             est_input_tokens=_EST_INPUT_TOKENS,
@@ -261,7 +280,7 @@ def parse_response(text: str) -> tuple[str, list[str]]:
 
 
 def _default_budget() -> BudgetTracker:
-    """One process-wide tracker so calls inside the same worker share state."""
+    """One process-wide USD tracker so calls inside the same worker share state."""
     global _BUDGET_SINGLETON
     if _BUDGET_SINGLETON is None:
         settings = get_settings()
@@ -269,7 +288,16 @@ def _default_budget() -> BudgetTracker:
     return _BUDGET_SINGLETON
 
 
+def _default_rate_budget() -> LLMBudget:
+    """Process-wide :class:`LLMBudget`. Counts requests, not dollars."""
+    global _RATE_BUDGET_SINGLETON
+    if _RATE_BUDGET_SINGLETON is None:
+        _RATE_BUDGET_SINGLETON = LLMBudget()
+    return _RATE_BUDGET_SINGLETON
+
+
 _BUDGET_SINGLETON: BudgetTracker | None = None
+_RATE_BUDGET_SINGLETON: LLMBudget | None = None
 
 
 __all__ = [

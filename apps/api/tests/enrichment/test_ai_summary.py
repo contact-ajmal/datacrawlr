@@ -61,6 +61,11 @@ class _StubClient(LLMClient):
         self._last_usage = self._usage
         return text
 
+    async def health_check(self) -> bool:
+        # Stub always reports healthy; tests that care about the
+        # unhealthy branch construct a separate subclass.
+        return True
+
 
 # --------------------------------------------------------------------------
 # parse_response
@@ -135,7 +140,7 @@ async def test_noop_client_round_trip() -> None:
     enriched = await enricher.enrich(dataset)
 
     assert enriched.ai_summary is not None
-    assert "Placeholder summary" in (enriched.ai_summary or "")
+    assert "placeholder summary" in (enriched.ai_summary or "").lower()
     assert enriched.ai_insights is not None
     assert len(enriched.ai_insights) >= 1
     # Determinism: same input → same output.

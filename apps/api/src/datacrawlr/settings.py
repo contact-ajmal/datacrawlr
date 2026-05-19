@@ -59,27 +59,57 @@ class Settings(BaseSettings):
     default_timeout_seconds: float = 30.0
 
     # --- LLM enrichment ----------------------------------------------------
-    # ``none`` (default) keeps AI summary generation off so the stack runs
-    # without API keys. Flip to ``anthropic`` or ``openai`` once the keys
-    # are in ``.env.local``.
-    llm_provider: Literal["none", "anthropic", "openai", "local"] = "none"
-    anthropic_api_key: str = Field(default="")
-    openai_api_key: str = Field(default="")
+    # Default provider is OpenRouter's free tier — no credit card, no
+    # surprise spend. Anthropic + OpenAI stay available as paid
+    # alternatives when the free-tier rate limits (20/min, 200/day)
+    # aren't enough.
+    llm_provider: Literal["none", "openrouter", "anthropic", "openai", "local"] = (
+        "openrouter"
+    )
     llm_model: str = Field(
-        default="claude-haiku-4-5-20251001",
+        default="openrouter/auto",
         description=(
-            "Model identifier passed straight to the provider SDK. "
-            "Defaults match Anthropic; switch when LLM_PROVIDER=openai."
+            "Model identifier passed to whichever provider SDK is "
+            "active. Defaults to OpenRouter's free auto-router."
         ),
     )
+    llm_max_tokens: int = Field(default=600, ge=16, le=8000)
+    llm_timeout_seconds: float = Field(default=60.0, ge=1.0, le=600.0)
+
+    # OpenRouter — sign up at https://openrouter.ai/keys
+    openrouter_api_key: str = Field(default="")
+    openrouter_base_url: str = Field(default="https://openrouter.ai/api/v1")
+    openrouter_app_name: str = Field(default="Datacrawlr")
+    openrouter_app_url: str = Field(default="https://datacrawlr.com")
+
+    # Paid alternatives.
+    anthropic_api_key: str = Field(default="")
+    anthropic_model: str = Field(default="claude-haiku-4-5-20251001")
+    openai_api_key: str = Field(default="")
+    openai_model: str = Field(default="gpt-4o-mini")
+
+    # Free-tier safety nets. OpenRouter free quota = 20 req/min and
+    # 200 req/day per account; we stay a few requests under each so a
+    # bursty CLI session doesn't accidentally trip the upstream limit.
+    llm_daily_request_budget: int = Field(default=180, ge=1)
+    llm_per_minute_budget: int = Field(default=18, ge=1)
     llm_daily_budget_usd: float = Field(
         default=5.00,
         ge=0.0,
         description=(
-            "Soft cap on LLM spend per UTC day. The enricher skips work "
-            "(rather than throwing) once consumed_today >= limit."
+            "Hard USD ceiling for paid providers (Anthropic / OpenAI). "
+            "Independent of the request-count budgets above; both gates "
+            "must pass before an paid LLM call goes out."
         ),
     )
+
+    @field_validator("openrouter_api_key", "anthropic_api_key", "openai_api_key")
+    @classmethod
+    def _strip_key_whitespace(cls, value: str) -> str:
+        # Copy-paste from a 1Password vault often picks up trailing
+        # whitespace; strip silently so the user doesn't get a 401
+        # they can't see in their .env.
+        return value.strip() if isinstance(value, str) else value
 
     # --- Admin auth --------------------------------------------------------
     # When empty, the entire /admin sub-tree is disabled (every request gets

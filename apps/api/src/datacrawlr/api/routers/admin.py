@@ -26,6 +26,8 @@ from datacrawlr.api.schemas.admin import (
     CeleryStats,
     CountsBlock,
     CrawlLogResponse,
+    LLMBudgetResponse,
+    LLMBudgetWindow,
     OpenSearchStats,
     SystemInfoResponse,
     SystemMetricsResponse,
@@ -675,6 +677,42 @@ async def system_metrics() -> SystemMetricsResponse:
         k: int(v) for k, v in counters.get("enrichment_errors", {}).items()
     }
     return summary
+
+
+@router.get(
+    "/llm/budget",
+    response_model=LLMBudgetResponse,
+    response_model_by_alias=True,
+)
+async def llm_budget_status() -> LLMBudgetResponse:
+    """Snapshot of the request-count budget for the active LLM client.
+
+    Counts are read from Redis (the same place ``LLMBudget.try_acquire``
+    increments) so this endpoint is the truth source for "have we
+    exhausted the day yet". The matching ``llm_model`` + provider
+    are included so a UI can render which model is being rate-limited.
+    """
+    from datacrawlr.enrichment.rate_budget import LLMBudget
+
+    budget = LLMBudget()
+    snap = await budget.status()
+    settings = get_settings()
+    return LLMBudgetResponse(
+        provider=settings.llm_provider,
+        model=settings.llm_model,
+        per_minute=LLMBudgetWindow(
+            used=snap.per_minute_used,
+            limit=snap.per_minute_limit,
+            remaining=snap.per_minute_remaining,
+        ),
+        per_day=LLMBudgetWindow(
+            used=snap.per_day_used,
+            limit=snap.per_day_limit,
+            remaining=snap.per_day_remaining,
+        ),
+        minute_resets_at=snap.minute_resets_at,
+        day_resets_at=snap.day_resets_at,
+    )
 
 
 @router.get("/dashboard", include_in_schema=False)
