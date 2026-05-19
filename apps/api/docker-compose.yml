@@ -17,6 +17,11 @@ x-api-base: &api-base
     DATABASE_URL: postgresql+asyncpg://datacrawlr:datacrawlr@postgres:5432/datacrawlr
     REDIS_URL: redis://redis:6379/0
     OPENSEARCH_URL: http://opensearch:9200
+    # Prometheus multi-process mode — api/worker/beat all write metric
+    # samples here, the API's /metrics aggregates them. Mounted volume
+    # below makes this dir shared across services. Unset locally (the
+    # ``uv run`` path) so the default single-process registry is used.
+    PROMETHEUS_MULTIPROC_DIR: /tmp/prom_multiproc
   depends_on:
     postgres:
       condition: service_healthy
@@ -133,6 +138,7 @@ services:
       - ./src:/app/src
       - ./alembic:/app/alembic
       - ./alembic.ini:/app/alembic.ini
+      - datacrawlr_prom_multiproc:/tmp/prom_multiproc
 
   worker:
     <<: *api-base
@@ -147,6 +153,7 @@ services:
       ]
     volumes:
       - ./src:/app/src
+      - datacrawlr_prom_multiproc:/tmp/prom_multiproc
 
   beat:
     <<: *api-base
@@ -161,6 +168,7 @@ services:
       ]
     volumes:
       - ./src:/app/src
+      - datacrawlr_prom_multiproc:/tmp/prom_multiproc
 
   flower:
     image: mher/flower:2.0
@@ -226,3 +234,4 @@ volumes:
   datacrawlr_os_data:
   datacrawlr_prom_data:
   datacrawlr_grafana_data:
+  datacrawlr_prom_multiproc:

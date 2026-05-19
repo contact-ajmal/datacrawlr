@@ -115,6 +115,11 @@ datasets_total = Gauge(
     "datacrawlr_datasets_total",
     "Canonical datasets in the store, partitioned by source.",
     labelnames=("source",),
+    # ``livesum`` makes this work under PROMETHEUS_MULTIPROC_DIR — each
+    # process publishes its own view (here only the API server queries
+    # Postgres, so the sum is just that one view); without an explicit
+    # mode prometheus_client refuses to start in multiproc mode.
+    multiprocess_mode="livesum",
 )
 
 

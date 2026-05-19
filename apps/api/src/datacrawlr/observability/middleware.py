@@ -30,12 +30,16 @@ from datacrawlr.observability.metrics import (
     http_request_duration_seconds,
     http_requests_total,
 )
+from datacrawlr.observability.multiproc import build_registry, init_multiproc_dir
 
 REQUEST_ID_HEADER = "x-request-id"
 
 
 def register_app(app: FastAPI) -> None:
     """Install ``/metrics`` + the per-request middleware on ``app``."""
+    # Ensure PROMETHEUS_MULTIPROC_DIR exists *before* any metric is
+    # serialised; in single-process mode this is a no-op.
+    init_multiproc_dir()
 
     @app.get("/metrics", include_in_schema=False)
     async def _metrics() -> Response:
@@ -46,8 +50,12 @@ def register_app(app: FastAPI) -> None:
             await _refresh_datasets_gauge()
         except Exception:  # pragma: no cover — DB outage path
             pass
+        # ``build_registry`` returns either the default REGISTRY (local
+        # dev) or a fresh ``CollectorRegistry`` backed by
+        # ``MultiProcessCollector`` (docker, where API + worker share a
+        # dir). Same expo format either way.
         return Response(
-            content=generate_latest(),
+            content=generate_latest(build_registry()),
             media_type=CONTENT_TYPE_LATEST,
         )
 

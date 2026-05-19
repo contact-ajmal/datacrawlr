@@ -59,7 +59,8 @@ RUN apt-get update \
     && rm -rf /var/lib/apt/lists/* \
     && groupadd --system app \
     && useradd --system --gid app --home-dir /app --shell /usr/sbin/nologin app \
-    && install -d -o app -g app /app
+    && install -d -o app -g app /app \
+    && install -d -o app -g app /tmp/prom_multiproc
 
 WORKDIR /app
 
