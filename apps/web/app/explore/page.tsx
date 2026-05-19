@@ -1,50 +1,156 @@
 import type { Metadata } from "next"
 
 import { ExploreTabs } from "@/components/explore/ExploreTabs"
+import { FreshnessTab } from "@/components/explore/FreshnessTab"
+import { LicensesTab } from "@/components/explore/LicensesTab"
+import { MLTasksTab } from "@/components/explore/MLTasksTab"
+import { ModalitiesTab } from "@/components/explore/ModalitiesTab"
 import { OverviewTab } from "@/components/explore/OverviewTab"
+import { SourcesTab } from "@/components/explore/SourcesTab"
 import {
+  getCatalogFacets,
+  getDatasetBySlug,
+  getDatasetsByModality,
+  getFreshnessSnapshot,
   getMLTaskStats,
   getRecentlyUpdated,
+  getSourcesSummary,
   getStats,
   getTrendingDatasets,
+  searchDatasets,
 } from "@/lib/data"
+import type { CatalogFacets, FreshnessSnapshot } from "@/lib/api-client"
+import type { Dataset, Modality } from "@/lib/types"
 import { formatNumber } from "@/lib/utils"
 
-export const metadata: Metadata = {
-  title: "Explore",
-  description:
-    "Browse the full Datacrawlr catalog by modality, ML task, source, license, and freshness.",
-  openGraph: {
-    title: "Explore · Datacrawlr",
-    description:
-      "Every dataset, every angle — modality, task, source, license, and more.",
-  },
-}
-
-// Revalidate hourly. The Overview rails surface real data but don't change
-// minute to minute; the per-section helpers each have shorter caches that
-// fold into this window.
 export const revalidate = 3600
 
+export function generateMetadata(): Metadata {
+  return {
+    title: "Explore datasets — Datacrawlr",
+    description:
+      "Browse every dataset Datacrawlr indexes — by modality, ML task, source, license, and freshness.",
+    openGraph: {
+      title: "Explore datasets · Datacrawlr",
+      description:
+        "Six lenses on the full Datacrawlr catalog — modality, ML task, source, license, and freshness.",
+    },
+  }
+}
+
+const VISIBLE_MODALITIES: Modality[] = [
+  "text",
+  "image",
+  "audio",
+  "video",
+  "tabular",
+  "multimodal",
+  "graph",
+  "time_series",
+]
+
+const LICENSE_TYPES = [
+  "permissive",
+  "copyleft",
+  "non_commercial",
+  "restrictive",
+  "proprietary",
+  "public_domain",
+  "unknown",
+] as const
+
 export default async function ExplorePage() {
-  // Resolve everything we need for the page hero + Overview tab in parallel.
-  // Each call has its own `.catch()` fallback so a single endpoint outage
-  // (e.g. /search facets while OpenSearch is restarting) doesn't take down
-  // the whole page.
-  const [stats, trending, recent, mlTasks] = await Promise.all([
+  // Fan out every fetch in parallel. Each rail has its own `.catch()` so a
+  // single endpoint outage degrades that section to an empty state without
+  // taking the whole page down.
+  const [
+    stats,
+    trending,
+    recent,
+    mlTasks,
+    sources,
+    facets,
+    freshness,
+    modalityBlocks,
+    licenseBlocks,
+  ] = await Promise.all([
     getStats().catch(() => null),
     getTrendingDatasets(10).catch(() => []),
     getRecentlyUpdated(6).catch(() => []),
     getMLTaskStats().catch(() => []),
+    getSourcesSummary().catch(() => []),
+    getCatalogFacets().catch(
+      (): CatalogFacets => ({
+        modality: {} as Record<string, number>,
+        licenseType: {} as Record<string, number>,
+        sourcePlatform: {} as Record<string, number>,
+        language: {} as Record<string, number>,
+        mlTask: {} as Record<string, number>,
+      })
+    ),
+    getFreshnessSnapshot().catch(
+      (): FreshnessSnapshot => ({
+        buckets: [],
+        timeline: [],
+        activeSources: [],
+      })
+    ),
+    Promise.all(
+      VISIBLE_MODALITIES.map(async (m) => ({
+        modality: m,
+        datasets: await getDatasetsByModality(m, 6).catch(() => []),
+      }))
+    ),
+    Promise.all(
+      LICENSE_TYPES.map(async (type) => {
+        const res = await searchDatasets(
+          "",
+          { license: [type] },
+          1,
+          3
+        ).catch(() => null)
+        return { type, samples: res?.results ?? [] }
+      })
+    ),
   ])
 
   const totalDatasets = stats?.totalDatasets ?? 0
   const totalSources = stats?.totalSources ?? 0
-  // Number of distinct modalities across the trending sample. The /v1/stats
-  // endpoint doesn't yet break out modality counts, so we approximate from
-  // the trending pull — good enough for a hero badge.
-  const modalityCount = new Set(trending.map((d) => d.modality)).size || 9
+  const modalityCounts = facets.modality
+  const licenseCounts = facets.licenseType
+  const modalityCount =
+    Object.values(modalityCounts).filter((n) => n > 0).length ||
+    new Set(trending.map((d) => d.modality)).size ||
+    9
   const recentCount = recent.length
+
+  // Hydrate freshness bucket samples with the dataset rows we'll need to
+  // render their name + description. We dedupe + only fetch slugs we don't
+  // already have from the trending/recent pulls.
+  const fromMemory = new Map<string, Dataset>(
+    [...trending, ...recent].map((d) => [d.slug, d])
+  )
+  const missing = new Set<string>()
+  for (const b of freshness.buckets) for (const s of b.sampleSlugs)
+    if (!fromMemory.has(s)) missing.add(s)
+  const hydrated = await Promise.all(
+    Array.from(missing).map((s) => getDatasetBySlug(s).catch(() => null))
+  )
+  for (const d of hydrated) if (d) fromMemory.set(d.slug, d)
+
+  const modalitiesTabBlocks = modalityBlocks.map((b) => ({
+    modality: b.modality,
+    count: modalityCounts[b.modality] ?? b.datasets.length,
+    datasets: b.datasets,
+  }))
+
+  const licenseTabBlocks = licenseBlocks
+    .map((b) => ({
+      type: b.type as (typeof LICENSE_TYPES)[number],
+      count: licenseCounts[b.type] ?? 0,
+      samples: b.samples,
+    }))
+    .sort((a, b) => b.count - a.count)
 
   return (
     <main id="main" className="bg-base">
@@ -63,6 +169,20 @@ export default async function ExplorePage() {
               recent={recent}
               mlTasks={mlTasks}
             />
+          }
+          modalities={
+            <ModalitiesTab
+              blocks={modalitiesTabBlocks}
+              modalityCounts={modalityCounts}
+            />
+          }
+          mlTasks={<MLTasksTab tasks={mlTasks} />}
+          sources={<SourcesTab sources={sources} />}
+          licenses={
+            <LicensesTab blocks={licenseTabBlocks} counts={licenseCounts} />
+          }
+          freshness={
+            <FreshnessTab snapshot={freshness} sampleIndex={fromMemory} />
           }
         />
       </div>

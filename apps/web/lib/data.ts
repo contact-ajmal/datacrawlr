@@ -17,7 +17,12 @@
 
 import * as api from "./api-client"
 import * as mock from "./mock-data"
-import type { MLTaskStat } from "./api-client"
+import type {
+  CatalogFacets,
+  FreshnessSnapshot,
+  MLTaskStat,
+  SourceSummary,
+} from "./api-client"
 import type {
   Collection,
   Dataset,
@@ -140,6 +145,81 @@ export async function getMLTaskStats(): Promise<MLTaskStat[]> {
     ]
   }
   return api.getMLTaskStats()
+}
+
+export async function getCatalogFacets(): Promise<CatalogFacets> {
+  if (useMock) {
+    const modality: Record<string, number> = {}
+    const licenseType: Record<string, number> = {}
+    const sourcePlatform: Record<string, number> = {}
+    for (const d of mock.datasets) {
+      modality[d.modality] = (modality[d.modality] ?? 0) + 1
+      licenseType[d.license] = (licenseType[d.license] ?? 0) + 1
+      for (const s of d.sources)
+        sourcePlatform[s.provider] = (sourcePlatform[s.provider] ?? 0) + 1
+    }
+    return { modality, licenseType, sourcePlatform, language: {}, mlTask: {} }
+  }
+  return api.getCatalogFacets()
+}
+
+export async function getSourcesSummary(): Promise<SourceSummary[]> {
+  if (useMock) {
+    const byPlatform = new Map<string, SourceSummary>()
+    for (const d of mock.datasets) {
+      for (const s of d.sources) {
+        const existing = byPlatform.get(s.provider) ?? {
+          platform: s.provider,
+          name: s.provider,
+          description: `${s.provider} (mock)`,
+          totalDatasets: 0,
+          lastRunAt: null,
+          status: "active" as const,
+          sampleDatasetSlugs: [],
+        }
+        existing.totalDatasets += 1
+        if (existing.sampleDatasetSlugs.length < 5)
+          existing.sampleDatasetSlugs.push(d.slug)
+        byPlatform.set(s.provider, existing)
+      }
+    }
+    return Array.from(byPlatform.values()).sort(
+      (a, b) => b.totalDatasets - a.totalDatasets
+    )
+  }
+  return api.getSourcesSummary()
+}
+
+export async function getFreshnessSnapshot(): Promise<FreshnessSnapshot> {
+  if (useMock) {
+    // Cheap stub: bucket the mock fixture by lastUpdated age.
+    const now = Date.now()
+    const DAY = 24 * 60 * 60 * 1000
+    const bucketize = (max: number, min?: number) =>
+      mock.datasets.filter((d) => {
+        const age = (now - +new Date(d.lastUpdated)) / DAY
+        return age <= max && (min === undefined || age > min)
+      })
+    const samples = (rows: typeof mock.datasets) =>
+      rows.slice(0, 3).map((d) => d.slug)
+    const week = bucketize(7)
+    const month = bucketize(30, 7)
+    const year = bucketize(365, 30)
+    const older = mock.datasets.filter(
+      (d) => (now - +new Date(d.lastUpdated)) / DAY > 365
+    )
+    return {
+      buckets: [
+        { label: "Updated this week", count: week.length, sampleSlugs: samples(week) },
+        { label: "This month", count: month.length, sampleSlugs: samples(month) },
+        { label: "This year", count: year.length, sampleSlugs: samples(year) },
+        { label: "Older than 1 year", count: older.length, sampleSlugs: samples(older) },
+      ],
+      timeline: [],
+      activeSources: [],
+    }
+  }
+  return api.getFreshnessSnapshot()
 }
 
 export async function getDomainStats(): Promise<DomainStat[]> {

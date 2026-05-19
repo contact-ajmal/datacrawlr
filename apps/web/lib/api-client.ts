@@ -219,6 +219,32 @@ export interface MLTaskStat {
   count: number
 }
 
+export interface CatalogFacets {
+  modality: Record<string, number>
+  licenseType: Record<string, number>
+  sourcePlatform: Record<string, number>
+  language: Record<string, number>
+  mlTask: Record<string, number>
+}
+
+export interface SourceSummary {
+  platform: string
+  name: string
+  description: string
+  totalDatasets: number
+  lastRunAt: string | null
+  status: "active" | "degraded" | "failing" | "unknown"
+  sampleDatasetSlugs: string[]
+}
+
+/** Backend `/v1/stats/freshness` isn't built yet — fields kept loose so we
+ *  can wire it once the endpoint lands without another type churn. */
+export interface FreshnessSnapshot {
+  buckets: { label: string; count: number; sampleSlugs: string[] }[]
+  timeline: { month: string; count: number }[]
+  activeSources: { platform: string; updatesLast30d: number }[]
+}
+
 export const getMLTaskStats = cache(async (): Promise<MLTaskStat[]> => {
   // No dedicated /v1/stats/ml-tasks endpoint yet — read the facets that
   // the global search aggregation already produces. The backend returns
@@ -232,6 +258,103 @@ export const getMLTaskStats = cache(async (): Promise<MLTaskStat[]> => {
     .map(([task, count]) => ({ task, count }))
     .sort((a, b) => b.count - a.count)
 })
+
+export const getCatalogFacets = cache(async (): Promise<CatalogFacets> => {
+  const data = await apiFetch<{ facets?: Partial<CatalogFacets> }>(
+    `/search/?q=&pageSize=1`,
+    REVALIDATE.stats
+  )
+  const f = data?.facets ?? {}
+  return {
+    modality: f.modality ?? {},
+    licenseType: f.licenseType ?? {},
+    sourcePlatform: f.sourcePlatform ?? {},
+    language: f.language ?? {},
+    mlTask: f.mlTask ?? {},
+  }
+})
+
+export const getSourcesSummary = cache(
+  async (): Promise<SourceSummary[]> => {
+    const data = await apiFetch<SourceSummary[]>(
+      `/sources/summary`,
+      REVALIDATE.stats
+    )
+    return data ?? []
+  }
+)
+
+// Approximation until /v1/stats/freshness ships: we hit /search/recent for
+// the bucket samples and read the rest from existing facets. The timeline
+// uses a coarse "most-recent N" sample bucketed by month, which is enough
+// for a visual.
+//
+// TODO: replace with the dedicated endpoint when the backend exposes it.
+export const getFreshnessSnapshot = cache(
+  async (): Promise<FreshnessSnapshot> => {
+    const recent = await apiFetch<{ items: Dataset[]; total: number }>(
+      `/search/recent?limit=100`,
+      REVALIDATE.recent
+    )
+    const items = recent?.items ?? []
+    const now = Date.now()
+    const DAY = 24 * 60 * 60 * 1000
+
+    const ageMs = (iso: string | undefined | null) => {
+      if (!iso) return Number.POSITIVE_INFINITY
+      const t = new Date(iso).getTime()
+      return Number.isFinite(t) ? now - t : Number.POSITIVE_INFINITY
+    }
+
+    const inWindow = (d: Dataset, maxAgeDays: number) =>
+      ageMs(d.lastUpdated) <= maxAgeDays * DAY
+
+    const sampleSlugs = (rows: Dataset[]) =>
+      rows.slice(0, 3).map((d) => d.slug)
+
+    const week = items.filter((d) => inWindow(d, 7))
+    const month = items.filter((d) => !inWindow(d, 7) && inWindow(d, 30))
+    const year = items.filter((d) => !inWindow(d, 30) && inWindow(d, 365))
+    const older = items.filter((d) => !inWindow(d, 365))
+
+    const buckets = [
+      { label: "Updated this week", count: week.length, sampleSlugs: sampleSlugs(week) },
+      { label: "This month", count: month.length, sampleSlugs: sampleSlugs(month) },
+      { label: "This year", count: year.length, sampleSlugs: sampleSlugs(year) },
+      { label: "Older than 1 year", count: older.length, sampleSlugs: sampleSlugs(older) },
+    ]
+
+    // Monthly histogram over the last 24 months.
+    const months: { month: string; count: number }[] = []
+    const today = new Date()
+    for (let i = 23; i >= 0; i--) {
+      const d = new Date(today.getFullYear(), today.getMonth() - i, 1)
+      const key = d.toISOString().slice(0, 7) // YYYY-MM
+      months.push({ month: key, count: 0 })
+    }
+    const index = new Map(months.map((m, i) => [m.month, i]))
+    for (const it of items) {
+      if (!it.lastUpdated) continue
+      const key = it.lastUpdated.slice(0, 7)
+      const slot = index.get(key)
+      if (slot !== undefined) months[slot].count += 1
+    }
+
+    // Per-source recent-update count. We re-use the same sample.
+    const perSource = new Map<string, number>()
+    for (const it of items) {
+      for (const s of it.sources) {
+        perSource.set(s.provider, (perSource.get(s.provider) ?? 0) + 1)
+      }
+    }
+    const activeSources = Array.from(perSource.entries())
+      .map(([platform, updatesLast30d]) => ({ platform, updatesLast30d }))
+      .sort((a, b) => b.updatesLast30d - a.updatesLast30d)
+      .slice(0, 5)
+
+    return { buckets, timeline: months, activeSources }
+  }
+)
 
 export const getDomainStats = cache(async (): Promise<DomainStat[]> => {
   const data = await apiFetch<DomainStat[]>(
