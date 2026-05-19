@@ -5,7 +5,7 @@ Coverage:
     * GET /search           — filter narrowing flows through to OpenSearch body
     * GET /search/trending  — list shape + cache miss path
     * GET /search/recent    — list shape
-    * GET /search/suggest   — name extraction from hits
+    * GET /search/suggest   — phrase_prefix query body + cache + payload shape
 """
 
 from __future__ import annotations
@@ -175,21 +175,162 @@ def test_recent_returns_list_payload(
     assert resp.json()["items"][0]["slug"] == "r-0"
 
 
-def test_suggest_returns_unique_names_in_order(
+def test_suggest_returns_lean_payload(
     client: TestClient, stub_search_client: AsyncMock
 ) -> None:
+    """Each hit is projected onto the DatasetSuggestion shape, with
+    duplicate slugs collapsed to the first occurrence."""
     stub_search_client.search.return_value = _os_response(
         [
-            {"_id": "a", "_source": {"name": "Alpha"}},
-            {"_id": "b", "_source": {"name": "Alphabet"}},
-            {"_id": "c", "_source": {"name": "Alpha"}},  # duplicate name
+            {
+                "_id": "alpha",
+                "_source": {
+                    "slug": "alpha",
+                    "name": "Alpha Dataset",
+                    "description": "An alpha test corpus.",
+                    "modality": "text",
+                    "source_platform": "huggingface",
+                    "popularity_score": 92.5,
+                },
+            },
+            {
+                "_id": "alphabet",
+                "_source": {
+                    "slug": "alphabet",
+                    "name": "Alphabet",
+                    "description": "Letters.",
+                    "modality": "text",
+                    "source_platform": "kaggle",
+                    "popularity_score": 41.0,
+                },
+            },
+            # Duplicate slug — must be skipped.
+            {"_id": "alpha", "_source": {"slug": "alpha", "name": "Alpha Dataset"}},
         ]
     )
-    resp = client.get("/v1/search/suggest?q=alp&limit=5")
+    with patch(
+        "datacrawlr.api.routers.search.cache_get_json", return_value=None
+    ), patch(
+        "datacrawlr.api.routers.search.cache_set_json", return_value=None
+    ):
+        resp = client.get("/v1/search/suggest?q=alp&limit=5")
+
     assert resp.status_code == 200
-    assert resp.json() == ["Alpha", "Alphabet"]
+    body = resp.json()
+    assert [row["slug"] for row in body] == ["alpha", "alphabet"]
+    first = body[0]
+    assert first["name"] == "Alpha Dataset"
+    assert first["modality"] == "text"
+    assert first["sourcePlatform"] == "huggingface"
+    assert first["popularityScore"] == 92.5
+    assert first["description"] == "An alpha test corpus."
+
+
+def test_suggest_query_shape_includes_phrase_prefix_and_tags(
+    client: TestClient, stub_search_client: AsyncMock
+) -> None:
+    """The OpenSearch body must contain a phrase_prefix multi_match on
+    name^3 + description, AND a prefix clause on tags^2, sorted by
+    score then popularity_score desc."""
+    stub_search_client.search.return_value = _os_response([])
+    with patch(
+        "datacrawlr.api.routers.search.cache_get_json", return_value=None
+    ), patch(
+        "datacrawlr.api.routers.search.cache_set_json", return_value=None
+    ):
+        resp = client.get("/v1/search/suggest?q=Image&limit=4")
+    assert resp.status_code == 200
+
+    body = stub_search_client.search.call_args.kwargs.get("body")
+    assert body is not None
+    assert body["size"] == 4
+    should = body["query"]["bool"]["should"]
+    # phrase_prefix multi_match
+    mm = next(s for s in should if "multi_match" in s)["multi_match"]
+    assert mm["type"] == "phrase_prefix"
+    assert "name^3" in mm["fields"]
+    assert "description" in mm["fields"]
+    # tags prefix (lowercased)
+    tag_clause = next(s for s in should if "prefix" in s)["prefix"]
+    assert tag_clause["tags"]["value"] == "image"
+    assert tag_clause["tags"]["boost"] == 2.0
+    # popularity tie-breaker on sort
+    assert body["sort"][0] == "_score"
+    assert body["sort"][1] == {"popularity_score": "desc"}
+
+
+def test_suggest_cache_hit_skips_opensearch(
+    client: TestClient, stub_search_client: AsyncMock
+) -> None:
+    """When Redis returns a cached payload, OpenSearch is never called."""
+    cached_payload = [
+        {
+            "slug": "cached",
+            "name": "Cached Dataset",
+            "modality": "text",
+            "sourcePlatform": "huggingface",
+            "description": "From cache.",
+            "popularityScore": 10.0,
+        }
+    ]
+    with patch(
+        "datacrawlr.api.routers.search.cache_get_json", return_value=cached_payload
+    ), patch(
+        "datacrawlr.api.routers.search.cache_set_json", return_value=None
+    ):
+        resp = client.get("/v1/search/suggest?q=cached&limit=5")
+    assert resp.status_code == 200
+    assert resp.json()[0]["slug"] == "cached"
+    stub_search_client.search.assert_not_called()
+
+
+def test_suggest_truncates_long_description(
+    client: TestClient, stub_search_client: AsyncMock
+) -> None:
+    """Descriptions longer than ~120 chars get an ellipsis tail."""
+    long_text = "x" * 400
+    stub_search_client.search.return_value = _os_response(
+        [
+            {
+                "_id": "long",
+                "_source": {
+                    "slug": "long",
+                    "name": "Long Description",
+                    "description": long_text,
+                    "modality": "text",
+                    "source_platform": "huggingface",
+                    "popularity_score": 1.0,
+                },
+            }
+        ]
+    )
+    with patch(
+        "datacrawlr.api.routers.search.cache_get_json", return_value=None
+    ), patch(
+        "datacrawlr.api.routers.search.cache_set_json", return_value=None
+    ):
+        resp = client.get("/v1/search/suggest?q=long&limit=5")
+    desc = resp.json()[0]["description"]
+    assert desc.endswith("…")
+    # 120-char ceiling: 119 x's + 1-char ellipsis = 120 chars total.
+    assert len(desc) <= 120
+
+
+def test_suggest_respects_limit(
+    client: TestClient, stub_search_client: AsyncMock
+) -> None:
+    """The ``size`` passed to OpenSearch matches the ?limit= query param."""
+    stub_search_client.search.return_value = _os_response([])
+    with patch(
+        "datacrawlr.api.routers.search.cache_get_json", return_value=None
+    ), patch(
+        "datacrawlr.api.routers.search.cache_set_json", return_value=None
+    ):
+        client.get("/v1/search/suggest?q=anything&limit=3")
+    assert stub_search_client.search.call_args.kwargs["body"]["size"] == 3
 
 
 def test_suggest_requires_min_length(client: TestClient) -> None:
-    resp = client.get("/v1/search/suggest?q=")
-    assert resp.status_code == 422  # FastAPI validation
+    """Single-char queries get a 422 — phrase_prefix on 1 char is too noisy."""
+    resp = client.get("/v1/search/suggest?q=a")
+    assert resp.status_code == 422

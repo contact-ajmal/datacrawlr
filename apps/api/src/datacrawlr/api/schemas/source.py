@@ -56,8 +56,60 @@ class PublicStatsResponse(BaseModel):
     last_updated_at: datetime | None = None
 
 
+class SourceSummaryResponse(BaseModel):
+    """One row in GET /v1/sources/summary — feeds the per-source
+    dashboard card on the frontend (sample datasets + hand-written
+    description)."""
+
+    model_config = _camel_config()
+
+    platform: str
+    name: str
+    description: str
+    total_datasets: int
+    last_run_at: datetime | None = None
+    status: str
+    sample_dataset_slugs: list[str]
+
+
+class DomainStatResponse(BaseModel):
+    """One row in GET /v1/stats/domains. Feeds the homepage 'Browse
+    by domain' grid. ``modalities`` is the static mapping the count
+    was built from (handy for the frontend to deep-link into
+    ``/search?modality=<m>``).
+    """
+
+    model_config = _camel_config()
+
+    slug: str
+    label: str
+    icon: str
+    count: int
+    modalities: list[str]
+
+
+class DatasetSuggestionResponse(BaseModel):
+    """Type-ahead suggestion item served by GET /v1/search/suggest.
+
+    Deliberately leaner than ``DatasetResponse`` — the typeahead UI
+    only needs enough to render a one-line row and a click target.
+    """
+
+    model_config = _camel_config()
+
+    slug: str
+    name: str
+    modality: str
+    source_platform: str
+    description: str
+    popularity_score: float
+
+
 __all__ = [
+    "DatasetSuggestionResponse",
+    "DomainStatResponse",
     "PublicStatsResponse",
     "SourceHealthResponse",
     "SourceResponse",
+    "SourceSummaryResponse",
 ]

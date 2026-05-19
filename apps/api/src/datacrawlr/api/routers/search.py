@@ -32,6 +32,7 @@ from datacrawlr.api.schemas.dataset import (
     SearchResultResponse,
 )
 from datacrawlr.api.schemas.search import SearchFilters, UpdatedWithin
+from datacrawlr.api.schemas.source import DatasetSuggestionResponse
 from datacrawlr.db.repositories.dataset import DatasetRepository
 from datacrawlr.db.session import get_session
 from datacrawlr.models.enums import LicenseType, Modality, SourcePlatform
@@ -51,6 +52,8 @@ router = APIRouter(prefix="/search", tags=["search"])
 
 
 _LIST_CACHE_TTL = 300  # 5 minutes for /trending + /recent
+_SUGGEST_CACHE_TTL = 30  # Type-ahead is bursty; 30s keeps typing snappy
+_SUGGEST_DESCRIPTION_MAX_CHARS = 120
 _DEFAULT_PAGE_SIZE = 20
 _MAX_PAGE_SIZE = 100
 
@@ -198,39 +201,117 @@ async def recently_updated(
 
 @router.get(
     "/suggest",
-    response_model=list[str],
+    response_model=list[DatasetSuggestionResponse],
+    response_model_by_alias=True,
 )
 async def suggest(
-    q: str = Query(..., min_length=1, max_length=80),
+    q: str = Query(..., min_length=2, max_length=120),
     limit: int = Query(8, ge=1, le=20),
     client: Any = Depends(get_search_client),
-) -> list[str]:
-    """Typeahead suggestions over indexed dataset names.
+) -> list[DatasetSuggestionResponse]:
+    """Type-ahead suggestion endpoint for the frontend search box.
 
-    Uses ``match_phrase_prefix`` against ``name`` — fast, no extra index,
-    and returns the same field the user sees in results. Swap in the
-    completion suggester later if we need fuzziness or weighting.
+    Returns a small list of `DatasetSuggestion` objects ranked by BM25
+    on ``name^3``, ``description`` and the keyword field ``tags``,
+    broken with ``popularity_score`` as the tie-breaker. The query
+    type is ``phrase_prefix`` so partial words match as the user types
+    ("imagenet-21" still matches "imagenet-21k").
+
+    Cached in Redis for 30 seconds keyed on (lowercased q, limit) —
+    live search will hammer this endpoint and per-keystroke
+    OpenSearch round-trips are wasteful within the same burst.
     """
-    body = {
-        "size": limit,
-        "_source": ["name"],
-        "query": {
-            "match_phrase_prefix": {
-                "name": {"query": q, "max_expansions": 50},
-            }
-        },
-    }
+    cache_q = q.strip().lower()
+    key = cache_key("suggest", cache_q, limit)
+    cached = await cache_get_json(key)
+    if cached is not None:
+        return [DatasetSuggestionResponse.model_validate(row) for row in cached]
+
+    body = _suggest_query(q, limit=limit)
     try:
         response = await client.search(index=INDEX_NAME, body=body)
     except Exception as exc:
         log.warning("suggest_search_failed", error=str(exc))
         return []
-    names: list[str] = []
+
+    suggestions: list[DatasetSuggestionResponse] = []
+    seen_slugs: set[str] = set()
     for hit in response.get("hits", {}).get("hits", []):
-        name = (hit.get("_source") or {}).get("name")
-        if name and name not in names:
-            names.append(name)
-    return names
+        src = hit.get("_source") or {}
+        slug = src.get("slug") or hit.get("_id")
+        if not slug or slug in seen_slugs:
+            continue
+        seen_slugs.add(slug)
+        suggestions.append(_hit_to_suggestion(src, slug=slug))
+
+    await cache_set_json(
+        key,
+        [s.model_dump(by_alias=True) for s in suggestions],
+        ttl_seconds=_SUGGEST_CACHE_TTL,
+    )
+    return suggestions
+
+
+def _suggest_query(q: str, *, limit: int) -> dict[str, Any]:
+    """Build the OpenSearch body for the suggest endpoint.
+
+    Two ``should`` clauses run side by side:
+      * ``phrase_prefix`` ``multi_match`` over the text fields
+        (``name`` boosted x3, ``description``) — handles incomplete
+        words and proper word-order matching.
+      * ``prefix`` query on ``tags`` (keyword type; ``phrase_prefix``
+        does nothing on a keyword field) — boosted x2 so a tag match
+        ranks above a description-only match.
+    """
+    tag_value = q.strip().lower()
+    return {
+        "size": limit,
+        "_source": [
+            "slug",
+            "name",
+            "description",
+            "modality",
+            "source_platform",
+            "popularity_score",
+        ],
+        "query": {
+            "bool": {
+                "should": [
+                    {
+                        "multi_match": {
+                            "query": q,
+                            "type": "phrase_prefix",
+                            "fields": ["name^3", "description"],
+                            "max_expansions": 50,
+                        }
+                    },
+                    {"prefix": {"tags": {"value": tag_value, "boost": 2.0}}},
+                ],
+                "minimum_should_match": 1,
+            }
+        },
+        # Tie-breaker on popularity keeps the typeahead stable when a
+        # bunch of hits land at the same BM25 score (common for
+        # short, popular query stems).
+        "sort": ["_score", {"popularity_score": "desc"}],
+    }
+
+
+def _hit_to_suggestion(src: dict[str, Any], *, slug: str) -> DatasetSuggestionResponse:
+    """Project an OpenSearch ``_source`` doc onto the lean response shape."""
+    description = (src.get("description") or "").strip()
+    if len(description) > _SUGGEST_DESCRIPTION_MAX_CHARS:
+        # Hard cut at the limit minus a one-char ellipsis. We use the
+        # ASCII "…" so the payload stays valid 1-byte JSON.
+        description = description[: _SUGGEST_DESCRIPTION_MAX_CHARS - 1].rstrip() + "…"
+    return DatasetSuggestionResponse(
+        slug=slug,
+        name=str(src.get("name") or slug),
+        modality=str(src.get("modality") or Modality.OTHER.value),
+        source_platform=str(src.get("source_platform") or SourcePlatform.OTHER.value),
+        description=description,
+        popularity_score=float(src.get("popularity_score") or 0.0),
+    )
 
 
 # --------------------------------------------------------------------------
