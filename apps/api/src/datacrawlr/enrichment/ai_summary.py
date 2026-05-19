@@ -166,10 +166,14 @@ class AISummaryEnricher(Enricher):
             return dataset
 
         # 4. Bill the budget with the real token counts from the provider.
+        # ``resolved_model`` mirrors ``client.model`` for most clients
+        # but resolves the OpenRouter auto-free sentinel to the concrete
+        # ``:free`` model OpenRouter actually routed to — keeps token
+        # telemetry aligned with the pricing table.
         input_tokens, output_tokens = client.last_usage
         if input_tokens or output_tokens:
             await budget.record(
-                model=client.model,
+                model=client.resolved_model,
                 input_tokens=input_tokens,
                 output_tokens=output_tokens,
             )

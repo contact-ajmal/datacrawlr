@@ -82,6 +82,26 @@ class Settings(BaseSettings):
     openrouter_app_name: str = Field(default="Datacrawlr")
     openrouter_app_url: str = Field(default="https://datacrawlr.com")
 
+    # Free-only auto routing. When ``LLM_MODEL=openrouter/auto:free``
+    # the client sends OpenRouter the comma-separated chain below as
+    # the ``models`` fallback list — OpenRouter picks the first model
+    # that's currently live and within the user's free quota. Pin a
+    # specific ``:free`` model in LLM_MODEL when you'd rather not
+    # surprise yourself with a route change.
+    openrouter_free_fallback_models: str = Field(
+        default=(
+            "deepseek/deepseek-chat-v3.1:free,"
+            "meta-llama/llama-3.3-70b-instruct:free,"
+            "qwen/qwen3-235b-a22b:free,"
+            "google/gemini-2.0-flash-exp:free,"
+            "mistralai/mistral-small-3.2-24b-instruct:free"
+        ),
+        description=(
+            "Comma-separated OpenRouter model ids used as the free-only "
+            "fallback chain when LLM_MODEL=openrouter/auto:free."
+        ),
+    )
+
     # Paid alternatives.
     anthropic_api_key: str = Field(default="")
     anthropic_model: str = Field(default="claude-haiku-4-5-20251001")

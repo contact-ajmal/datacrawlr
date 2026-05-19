@@ -13,6 +13,7 @@ from unittest.mock import AsyncMock, patch
 import pytest
 
 from datacrawlr.enrichment.llm_client import (
+    OPENROUTER_AUTO_FREE_MODEL,
     OPENROUTER_AUTO_MODEL,
     OpenRouterClient,
 )
@@ -218,6 +219,112 @@ async def test_openrouter_health_check_returns_false_on_error() -> None:
             app_url="https://datacrawlr.com",
         )
         assert await client.health_check() is False
+
+
+# --------------------------------------------------------------------------
+# Free-only auto routing
+# --------------------------------------------------------------------------
+
+
+async def test_openrouter_auto_free_sends_fallback_chain() -> None:
+    """``LLM_MODEL=openrouter/auto:free`` routes via the ``models``
+    fallback chain — the primary is the first id, the rest go via
+    OpenRouter's ``extra_body['models']`` so it can walk to a live
+    one when the primary is rate-limited."""
+    captured: dict[str, Any] = {}
+
+    class _FakeOpenAI:
+        def __init__(self, *_: Any, **__: Any) -> None:
+            self.chat = _FakeChat()
+
+    class _FakeChat:
+        def __init__(self) -> None:
+            self.completions = _FakeCompletions()
+
+    class _FakeCompletions:
+        async def create(self, **kwargs: Any) -> Any:
+            captured["kwargs"] = kwargs
+            resp = _stub_response("SUMMARY:\nfree\n\nINSIGHTS:\n- ok")
+            resp.model = "deepseek/deepseek-chat-v3.1:free"
+            return resp
+
+    chain = [
+        "deepseek/deepseek-chat-v3.1:free",
+        "meta-llama/llama-3.3-70b-instruct:free",
+        "qwen/qwen3-235b-a22b:free",
+    ]
+
+    with patch("openai.AsyncOpenAI", _FakeOpenAI):
+        client = OpenRouterClient(
+            api_key="sk-or-v1-test",
+            model=OPENROUTER_AUTO_FREE_MODEL,
+            base_url="https://openrouter.ai/api/v1",
+            app_name="Datacrawlr",
+            app_url="https://datacrawlr.com",
+            free_fallback_models=chain,
+        )
+        text = await client.complete("sys", "user", max_tokens=42)
+
+    assert "free" in text
+    kwargs = captured["kwargs"]
+    assert kwargs["model"] == chain[0]
+    assert kwargs["extra_body"] == {"models": chain[1:]}
+    # ``resolved_model`` should reflect the model OpenRouter reported.
+    assert client.resolved_model == "deepseek/deepseek-chat-v3.1:free"
+
+
+async def test_openrouter_auto_free_does_not_fall_back_to_paid_auto() -> None:
+    """Even on a 404, free-only mode must not retry against
+    ``openrouter/auto`` — that endpoint can route to paid models and
+    the user picked free-only precisely to avoid surprise charges."""
+
+    class _Status404(Exception):
+        status_code = 404
+
+    class _FakeOpenAI:
+        def __init__(self, *_: Any, **__: Any) -> None:
+            self.chat = _FakeChat()
+
+    class _FakeChat:
+        def __init__(self) -> None:
+            self.completions = _FakeCompletions()
+
+    class _FakeCompletions:
+        async def create(self, **_: Any) -> Any:
+            raise _Status404("all gone")
+
+    with patch("openai.AsyncOpenAI", _FakeOpenAI):
+        client = OpenRouterClient(
+            api_key="sk-or-v1-test",
+            model=OPENROUTER_AUTO_FREE_MODEL,
+            base_url="https://openrouter.ai/api/v1",
+            app_name="Datacrawlr",
+            app_url="https://datacrawlr.com",
+            free_fallback_models=["deepseek/deepseek-chat-v3.1:free"],
+        )
+        with pytest.raises(_Status404):
+            await client.complete("sys", "user")
+
+
+async def test_openrouter_auto_free_requires_chain() -> None:
+    """An empty chain in auto-free mode is a config error — better to
+    raise than silently degrade to a paid endpoint."""
+
+    class _NoopOpenAI:
+        def __init__(self, *_: Any, **__: Any) -> None:
+            pass
+
+    with patch("openai.AsyncOpenAI", _NoopOpenAI):
+        client = OpenRouterClient(
+            api_key="sk-or-v1-test",
+            model=OPENROUTER_AUTO_FREE_MODEL,
+            base_url="https://openrouter.ai/api/v1",
+            app_name="Datacrawlr",
+            app_url="https://datacrawlr.com",
+            free_fallback_models=[],
+        )
+        with pytest.raises(RuntimeError, match="OPENROUTER_FREE_FALLBACK_MODELS"):
+            await client.complete("sys", "user")
 
 
 # --------------------------------------------------------------------------

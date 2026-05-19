@@ -5,6 +5,8 @@ from __future__ import annotations
 from datetime import UTC, datetime
 from typing import Any
 
+import pytest
+
 from datacrawlr.models.dataset import Creator, Dataset, SchemaField
 from datacrawlr.models.enums import (
     AccessType,
@@ -13,6 +15,27 @@ from datacrawlr.models.enums import (
     Modality,
     SourcePlatform,
 )
+
+
+@pytest.fixture(autouse=True)
+def _permissive_rate_budget(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Stub the LLMBudget default singleton so tests don't depend on
+    a clean Redis state.
+
+    The real :class:`LLMBudget` calls Redis on every ``try_acquire``;
+    a polluted dev Redis (from earlier dev runs or load tests) will
+    cause the gate to deny every call and these tests then look like
+    they regressed even though the LLM path itself is fine. Replace
+    the default singleton with a stub that always allows the call —
+    tests that *want* to exercise the budget gate inject their own.
+    """
+    from datacrawlr.enrichment import ai_summary as _mod
+
+    class _AlwaysAllow:
+        async def try_acquire(self) -> bool:
+            return True
+
+    monkeypatch.setattr(_mod, "_default_rate_budget", lambda: _AlwaysAllow())
 
 
 def make_dataset(**overrides: Any) -> Dataset:

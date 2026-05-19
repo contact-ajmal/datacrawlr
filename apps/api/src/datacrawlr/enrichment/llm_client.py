@@ -32,9 +32,17 @@ from datacrawlr.utils.logger import get_logger
 log = get_logger(__name__)
 
 
-# Auto-router model id — OpenRouter resolves this to whatever free
-# model is currently best for the request shape.
+# Auto-router model id — OpenRouter resolves this to whatever model
+# (free or paid) is currently best for the request shape. Used as
+# the safety-net fallback when a pinned :free model 404s.
 OPENROUTER_AUTO_MODEL = "openrouter/auto"
+
+# Sentinel that turns on the free-only routing path. When ``LLM_MODEL``
+# equals this, :class:`OpenRouterClient` sends a comma-separated chain
+# of ``:free`` model ids (``Settings.openrouter_free_fallback_models``)
+# via OpenRouter's ``models`` fallback parameter and disables the
+# 404 → ``openrouter/auto`` fallback (which can route to paid models).
+OPENROUTER_AUTO_FREE_MODEL = "openrouter/auto:free"
 
 
 class LLMClient(ABC):
@@ -67,6 +75,17 @@ class LLMClient(ABC):
     def last_usage(self) -> tuple[int, int]:
         """``(input_tokens, output_tokens)`` for the most recent ``complete``."""
         return self._last_usage
+
+    @property
+    def resolved_model(self) -> str:
+        """The model the last ``complete`` actually executed against.
+
+        Defaults to :attr:`model`; OpenRouter's auto-free router
+        overrides this to surface the concrete ``:free`` model the
+        request was routed to, so budget telemetry attributes tokens
+        to the real line on the pricing table.
+        """
+        return self.model
 
 
 # --------------------------------------------------------------------------
@@ -136,6 +155,7 @@ class OpenRouterClient(LLMClient):
         app_name: str,
         app_url: str,
         timeout: float = 60.0,
+        free_fallback_models: list[str] | None = None,
     ) -> None:
         super().__init__()
         if not api_key:
@@ -155,6 +175,27 @@ class OpenRouterClient(LLMClient):
             timeout=timeout,
         )
         self.model = model
+        # Frozen tuple so the chain can't be mutated mid-flight by the
+        # caller and so test instances stay reproducible.
+        self._free_chain: tuple[str, ...] = tuple(free_fallback_models or ())
+        # When OpenRouter resolves the ``models`` chain it tells us
+        # which model it actually picked — captured here so the
+        # downstream :class:`BudgetTracker` can attribute tokens to the
+        # right line on the pricing table.
+        self._resolved_model: str | None = None
+
+    @property
+    def is_free_only(self) -> bool:
+        """True when this client is pinned to the free-only chain."""
+        return self.model == OPENROUTER_AUTO_FREE_MODEL
+
+    @property
+    def resolved_model(self) -> str:
+        """The concrete ``:free`` model the last call landed on, when
+        the auto-free chain routed; otherwise the configured model."""
+        if self._resolved_model:
+            return self._resolved_model
+        return self.model
 
     async def complete(
         self,
@@ -163,6 +204,10 @@ class OpenRouterClient(LLMClient):
         *,
         max_tokens: int = 600,
     ) -> str:
+        if self.is_free_only:
+            return await self._complete_free_only(
+                system, user, max_tokens=max_tokens
+            )
         text, used_model = await self._complete_with_fallback(
             system, user, max_tokens=max_tokens, model=self.model
         )
@@ -174,6 +219,35 @@ class OpenRouterClient(LLMClient):
                 hint="Re-check the model id at https://openrouter.ai/models",
             )
         return text
+
+    async def _complete_free_only(
+        self,
+        system: str,
+        user: str,
+        *,
+        max_tokens: int,
+    ) -> str:
+        """Send a request with the free-only fallback chain.
+
+        The primary model is the first id in :attr:`_free_chain`; the
+        rest go to OpenRouter's ``models`` fallback parameter — if the
+        primary is rate-limited or down, OpenRouter walks the chain
+        before returning an error. Crucially we do *not* fall back to
+        ``openrouter/auto`` here: that endpoint can route to paid
+        models and the user picked free-only precisely to avoid that.
+        """
+        if not self._free_chain:
+            raise RuntimeError(
+                "OPENROUTER_FREE_FALLBACK_MODELS is empty — cannot route "
+                "openrouter/auto:free without at least one :free model id."
+            )
+        return await self._send(
+            system,
+            user,
+            max_tokens=max_tokens,
+            model=self._free_chain[0],
+            extra_models=list(self._free_chain[1:]),
+        )
 
     async def _complete_with_fallback(
         self,
@@ -187,7 +261,9 @@ class OpenRouterClient(LLMClient):
 
         The 404 case is the canary for a free-tier model being rotated
         out — the operator's old config doesn't know yet, but
-        ``openrouter/auto`` will pick a live replacement.
+        ``openrouter/auto`` will pick a live replacement. Note this is
+        only used for the non-free path; ``_complete_free_only`` handles
+        the free-only chain without this paid escape hatch.
         """
         try:
             return (
@@ -215,7 +291,15 @@ class OpenRouterClient(LLMClient):
         *,
         max_tokens: int,
         model: str,
+        extra_models: list[str] | None = None,
     ) -> str:
+        # OpenRouter accepts a ``models`` array (passed via the OpenAI
+        # SDK's ``extra_body``) as a fallback chain — primary first,
+        # fallbacks after. When unset OpenRouter behaves like a regular
+        # OpenAI-compatible endpoint and uses ``model`` only.
+        extra_body: dict[str, Any] = {}
+        if extra_models:
+            extra_body["models"] = extra_models
         response = await self._client.chat.completions.create(
             model=model,
             max_tokens=max_tokens,
@@ -224,6 +308,7 @@ class OpenRouterClient(LLMClient):
                 {"role": "system", "content": system},
                 {"role": "user", "content": user},
             ],
+            extra_body=extra_body or None,
         )
         choice = response.choices[0] if response.choices else None
         text = (choice.message.content if choice and choice.message else "") or ""
@@ -233,6 +318,13 @@ class OpenRouterClient(LLMClient):
                 int(getattr(usage, "prompt_tokens", 0) or 0),
                 int(getattr(usage, "completion_tokens", 0) or 0),
             )
+        # When OpenRouter routes via the ``models`` chain it reports
+        # the model it actually used on the response. Record it on the
+        # client so budget telemetry attributes tokens to the real
+        # model rather than the ``openrouter/auto:free`` sentinel.
+        used = getattr(response, "model", None)
+        if used and self.is_free_only:
+            self._resolved_model = str(used)
         return text
 
     async def health_check(self) -> bool:
@@ -391,6 +483,11 @@ def get_llm() -> LLMClient:
     if provider == "none":
         return NoOpClient(model=settings.llm_model)
     if provider == "openrouter":
+        chain = [
+            m.strip()
+            for m in (settings.openrouter_free_fallback_models or "").split(",")
+            if m.strip()
+        ]
         return OpenRouterClient(
             api_key=settings.openrouter_api_key,
             model=settings.llm_model,
@@ -398,6 +495,7 @@ def get_llm() -> LLMClient:
             app_name=settings.openrouter_app_name,
             app_url=settings.openrouter_app_url,
             timeout=settings.llm_timeout_seconds,
+            free_fallback_models=chain,
         )
     if provider == "anthropic":
         return AnthropicClient(
@@ -442,6 +540,7 @@ def _status_of(exc: BaseException) -> int | None:
 
 
 __all__ = [
+    "OPENROUTER_AUTO_FREE_MODEL",
     "OPENROUTER_AUTO_MODEL",
     "AnthropicClient",
     "LLMClient",
