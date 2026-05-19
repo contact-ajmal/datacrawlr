@@ -17,6 +17,7 @@
 
 import * as api from "./api-client"
 import * as mock from "./mock-data"
+import type { MLTaskStat } from "./api-client"
 import type {
   Collection,
   Dataset,
@@ -24,6 +25,7 @@ import type {
   DomainStat,
   GraphEdge,
   GraphNode,
+  Modality,
   SearchFilters,
   SearchResponse,
 } from "./types"
@@ -106,6 +108,38 @@ export async function suggestDatasets(
       }))
   }
   return api.suggestDatasets(q, limit)
+}
+
+export async function getDatasetsByModality(
+  modality: Modality,
+  limit = 6
+): Promise<Dataset[]> {
+  if (useMock) {
+    return mock.datasets
+      .filter((d) => d.modality === modality)
+      .sort((a, b) => b.popularity - a.popularity)
+      .slice(0, limit)
+  }
+  return api.getDatasetsByModality(modality, limit)
+}
+
+export async function getMLTaskStats(): Promise<MLTaskStat[]> {
+  if (useMock) {
+    // Mock fixtures don't carry an ml_task field, so synthesise a small
+    // plausible distribution. Numbers are illustrative; ordering matches
+    // what the production API returns.
+    return [
+      { task: "classification", count: 28 },
+      { task: "generation", count: 19 },
+      { task: "qa", count: 14 },
+      { task: "summarization", count: 12 },
+      { task: "translation", count: 10 },
+      { task: "object_detection", count: 8 },
+      { task: "ner", count: 6 },
+      { task: "segmentation", count: 5 },
+    ]
+  }
+  return api.getMLTaskStats()
 }
 
 export async function getDomainStats(): Promise<DomainStat[]> {

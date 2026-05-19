@@ -68,34 +68,60 @@ const FALLBACK: DomainStat[] = [
   { slug: "graph", label: "Graph", icon: "git-branch", count: 0, modalities: ["graph"] },
 ]
 
-export async function DomainGrid() {
+interface DomainGridProps {
+  /** Cap the number of cards rendered (top-N by count). */
+  limit?: number
+  /** Hide the wrapping `<section>` chrome so the grid can drop into a host
+   *  layout that already supplies its own padding + header. */
+  bare?: boolean
+  /** Override the section heading + subhead when used standalone. */
+  title?: string
+  subtitle?: string
+  /** Override the right-side link target/label. */
+  viewAllHref?: string
+  viewAllLabel?: string
+}
+
+export async function DomainGrid({
+  limit,
+  bare = false,
+  title = "Browse by domain",
+  subtitle = "Every dataset, sorted by what it does.",
+  viewAllHref = "/search",
+  viewAllLabel = "View all →",
+}: DomainGridProps = {}) {
   const stats = await getDomainStats().catch(() => [] as DomainStat[])
-  const domains = stats.length > 0 ? stats : FALLBACK
+  const ordered = (stats.length > 0 ? stats : FALLBACK)
+    .slice()
+    .sort((a, b) => b.count - a.count)
+  const domains =
+    typeof limit === "number" ? ordered.slice(0, limit) : ordered
+
+  const grid = (
+    <div className="grid grid-cols-2 gap-4 md:grid-cols-3 lg:grid-cols-4">
+      {domains.map((d) => (
+        <DomainCard key={d.slug} domain={d} />
+      ))}
+    </div>
+  )
+
+  if (bare) return grid
 
   return (
     <section className="mx-auto max-w-7xl px-6 py-24">
       <div className="mb-12 flex items-end justify-between gap-4">
         <div>
-          <h2 className="text-h2 font-semibold tracking-tight">
-            Browse by domain
-          </h2>
-          <p className="text-secondary text-lead mt-2">
-            Every dataset, sorted by what it does.
-          </p>
+          <h2 className="text-h2 font-semibold tracking-tight">{title}</h2>
+          <p className="text-secondary text-lead mt-2">{subtitle}</p>
         </div>
         <Link
-          href="/search"
+          href={viewAllHref}
           className="text-accent text-caption hover:text-accent-hover shrink-0 underline-offset-4 hover:underline"
         >
-          View all →
+          {viewAllLabel}
         </Link>
       </div>
-
-      <div className="grid grid-cols-2 gap-4 md:grid-cols-3 lg:grid-cols-4">
-        {domains.map((d) => (
-          <DomainCard key={d.slug} domain={d} />
-        ))}
-      </div>
+      {grid}
     </section>
   )
 }

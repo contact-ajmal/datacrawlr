@@ -28,6 +28,7 @@ import type {
   DomainStat,
   GraphEdge,
   GraphNode,
+  Modality,
   SearchFilters,
   SearchResponse,
   SearchResult,
@@ -201,6 +202,36 @@ export async function suggestDatasets(
   )
   return data ?? []
 }
+
+export const getDatasetsByModality = cache(
+  async (modality: Modality, limit = 6): Promise<Dataset[]> => {
+    const safeLimit = Math.min(Math.max(limit, 1), 100)
+    const data = await apiFetch<{ results: Dataset[]; total: number }>(
+      `/search/?modality=${encodeURIComponent(modality)}&pageSize=${safeLimit}`,
+      REVALIDATE.search
+    )
+    return data?.results ?? []
+  }
+)
+
+export interface MLTaskStat {
+  task: string
+  count: number
+}
+
+export const getMLTaskStats = cache(async (): Promise<MLTaskStat[]> => {
+  // No dedicated /v1/stats/ml-tasks endpoint yet — read the facets that
+  // the global search aggregation already produces. The backend returns
+  // a {bucket: count} dict (camelCase under `mlTask`), which we project
+  // into an array sorted by count desc.
+  const data = await apiFetch<{
+    facets?: { mlTask?: Record<string, number> }
+  }>(`/search/?q=&pageSize=1`, REVALIDATE.search)
+  const buckets = data?.facets?.mlTask ?? {}
+  return Object.entries(buckets)
+    .map(([task, count]) => ({ task, count }))
+    .sort((a, b) => b.count - a.count)
+})
 
 export const getDomainStats = cache(async (): Promise<DomainStat[]> => {
   const data = await apiFetch<DomainStat[]>(
