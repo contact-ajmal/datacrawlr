@@ -268,9 +268,18 @@ export async function getStats(): Promise<PublicStats | null> {
 // in screenshots).
 // --------------------------------------------------------------------------
 
-export async function getCollections(): Promise<Collection[]> {
-  if (useMock) return mock.getCollections()
-  return api.getCollections()
+export interface CollectionListFilters {
+  function?: string
+  industry?: string
+  audience?: string
+  freshness?: string
+}
+
+export async function getCollections(
+  filters?: CollectionListFilters
+): Promise<Collection[]> {
+  if (useMock) return mock.getCollections(filters)
+  return api.getCollections(filters)
 }
 
 export async function getCollectionBySlug(
@@ -286,6 +295,17 @@ export async function getCollectionsByCurator(
 ): Promise<Collection[]> {
   if (useMock) return mock.getCollectionsByCurator(curatorId, excludeSlug)
   return api.getCollectionsByCurator(curatorId, excludeSlug)
+}
+
+export interface CollectionFacetOptions {
+  functions: string[]
+  industries: string[]
+  freshness: string[]
+}
+
+export async function getCollectionFacets(): Promise<CollectionFacetOptions> {
+  if (useMock) return mock.getCollectionFacets()
+  return api.getCollectionFacets()
 }
 
 // Legacy synchronous exports — only used by mock-driven surfaces.

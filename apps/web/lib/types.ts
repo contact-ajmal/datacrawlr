@@ -132,17 +132,36 @@ export interface Curator {
   bio: string
 }
 
+export interface CollectionFacets {
+  /** What the collection is for — fine-tuning, evaluation, benchmarking, etc. */
+  function?: string
+  /** Domain the collection serves — healthcare, finance, retail, climate, etc. */
+  industry?: string
+  /** Who the collection is aimed at — ml-engineers, researchers, data-scientists. */
+  audience?: string
+}
+
 export interface Collection {
   id: string
   slug: string
   title: string
+  /** 1-line tagline shown on the card. */
   description: string
+  /** Optional markdown body shown on the detail page. */
+  longDescription?: string
+  /** Optional CSS gradient override; falls back to gradientForId(slug). */
+  coverGradient?: string
   curator: Curator
+  /** Legacy display tag — kept so existing detail pages keep working. */
   tag: string
+  facets?: CollectionFacets
   datasetSlugs: string[]
+  /** Markdown body the curator writes about the picks. */
+  curatorNote?: string
+  /** Legacy alias for `curatorNote`. */
+  note: string
   createdAt: string
   updatedAt: string
-  note: string
 }
 
 export interface DatasetSuggestion {

@@ -1648,6 +1648,10 @@ export const collections: Collection[] = [
       "What we actually pick when we need to teach a model a new domain in a few hours.",
     curator: curators[0],
     tag: "NLP",
+    facets: {
+      function: "fine-tuning",
+      audience: "ml-engineers",
+    },
     datasetSlugs: [
       "wikitext-103-refined",
       "openwebmath-plus",
@@ -1682,6 +1686,10 @@ You'll notice CommonCrawl-Curated isn't here. It's great for pretraining, terrib
       "Vision corpora small enough to fit on a laptop, useful enough to ship something with.",
     curator: curators[1],
     tag: "Computer Vision",
+    facets: {
+      function: "training",
+      audience: "ml-engineers",
+    },
     datasetSlugs: [
       "fashion-mnist-pro",
       "facemask-crowd",
@@ -1713,6 +1721,11 @@ Performance numbers from these will undershoot what's possible on full-scale cor
       "Medical-domain corpora where the PHI risk is either zero or genuinely engineered out.",
     curator: curators[2],
     tag: "Medical",
+    facets: {
+      function: "benchmarking",
+      industry: "healthcare",
+      audience: "researchers",
+    },
     datasetSlugs: [
       "medical-notes-synthetic",
       "medical-imagenet-v3",
@@ -1745,6 +1758,11 @@ I don't list MIMIC-IV here even though it's the most common pick. Not because it
       "Real-world signals with enough history to actually train a model on.",
     curator: curators[3],
     tag: "Time Series",
+    facets: {
+      function: "forecasting",
+      industry: "finance",
+      audience: "data-scientists",
+    },
     datasetSlugs: [
       "flight-delay-decade",
       "indoor-energy-tabular",
@@ -1779,6 +1797,10 @@ Half the published forecasting benchmarks are leaky. The above are clean to my k
       "Cross-lingual corpora that aren't just English with a translation layer bolted on.",
     curator: curators[0],
     tag: "Multilingual",
+    facets: {
+      function: "evaluation",
+      audience: "researchers",
+    },
     datasetSlugs: [
       "multilegal-eu",
       "commoncrawl-curated-2024",
@@ -1811,6 +1833,10 @@ A real African-languages corpus. The ones in the wild are too small or too diale
       "Audio corpora where the labels are correct, the SNR is documented, and the licensing is clear.",
     curator: curators[4],
     tag: "Audio",
+    facets: {
+      function: "training",
+      audience: "researchers",
+    },
     datasetSlugs: [
       "audioset-filtered",
       "librispeech-clean-2024",
@@ -1837,10 +1863,286 @@ I co-maintain two of the corpora on this list, so take the recommendation with t
 
 Anything where the SNR isn't documented. If a corpus's docs don't tell you what you're listening to, you can't evaluate honestly.`,
   },
+  {
+    id: "col-007",
+    slug: "computer-vision-retail",
+    title: "Computer vision for retail",
+    description:
+      "Product imagery, shelf scenes, and customer-flow corpora picked for actual store environments.",
+    curator: curators[1],
+    tag: "Retail CV",
+    facets: {
+      function: "training",
+      industry: "retail",
+      audience: "ml-engineers",
+    },
+    datasetSlugs: [
+      "fashion-mnist-pro",
+      "openimages-filtered",
+      "facemask-crowd",
+      "satellite-crop-2024",
+      "medical-imagenet-v3",
+    ],
+    createdAt: "2026-02-21",
+    updatedAt: "2026-04-30",
+    note: `## What retail CV actually needs
+
+Retail teams almost always start by trying ImageNet-trained backbones and then spend three weeks learning that shelf photos look nothing like ImageNet. These five corpora bridge that gap.
+
+## Picks
+
+**Fashion-MNIST-Pro** is the warm-up — clean, multi-class apparel labels. **OpenImages-Filtered** brings the broad product taxonomy with a sane license. **FaceMask-Crowd** is in here because retail security and queue analytics is a real problem with a real corpus.
+
+**SatelliteCrop-2024** is the curveball: site-selection teams use overhead imagery, and this is the only well-documented multi-spectral set I trust.
+
+## What's missing
+
+A true on-shelf SKU recognition dataset. The ones in the wild are either toy-sized or behind aggressive licensing. If you build one, please tell us.`,
+  },
+  {
+    id: "col-008",
+    slug: "climate-forecasting",
+    title: "Climate data for forecasting",
+    description:
+      "Multi-decade weather + climate signals where the timestamps and units are honest.",
+    curator: curators[3],
+    tag: "Climate",
+    facets: {
+      function: "forecasting",
+      industry: "climate",
+      audience: "researchers",
+    },
+    datasetSlugs: [
+      "flight-delay-decade",
+      "satellite-crop-2024",
+      "indoor-energy-tabular",
+      "nyc-taxi-2023",
+      "arxiv-abstracts-2025",
+    ],
+    createdAt: "2026-03-08",
+    updatedAt: "2026-05-02",
+    note: `## The trust problem
+
+Most climate datasets you find online have either silent unit conversions or undocumented gap-filling. The ones below have their warts documented openly, which is honestly more important than being clean.
+
+## The picks
+
+**FlightDelay-Decade** carries an NOAA weather join — useful as a sanity-check baseline for any short-horizon meteorological forecasting. **SatelliteCrop-2024** doubles as a climate signal because it carries multi-year NDVI per tile.
+
+**IndoorEnergy-Tabular** is included because residential energy demand is one of the few climate-adjacent signals you can train on without an HPC budget.
+
+## What's not here
+
+Anything from CMIP6. Wonderful data but the access pipeline alone is a multi-week project. Use the picks above to *learn* the modeling, then graduate to CMIP6 when you've earned it.`,
+  },
+  {
+    id: "col-009",
+    slug: "tabular-automl",
+    title: "Tabular datasets for autoML benchmarks",
+    description:
+      "Tabular corpora that AutoML libraries can chew on without the usual schema-misery.",
+    curator: curators[0],
+    tag: "AutoML",
+    facets: {
+      function: "benchmarking",
+      audience: "data-scientists",
+    },
+    datasetSlugs: [
+      "credit-risk-synth",
+      "indoor-energy-tabular",
+      "flight-delay-decade",
+      "nyc-taxi-2023",
+      "fashion-mnist-pro",
+    ],
+    createdAt: "2026-01-30",
+    updatedAt: "2026-04-09",
+    note: `## What "AutoML-friendly" actually means
+
+A surprising amount of "tabular" data on Kaggle is actually mixed: free-text columns, embedded JSON, geocodes that need parsing. The picks below are *honest tabular* — numeric + categorical, mostly clean, with documented types.
+
+## The picks
+
+**CreditRisk-Synth** is the workhorse: synthetic credit scoring, calibrated against real distributions, and small enough to iterate fast. **IndoorEnergy-Tabular** brings a regression target with seasonality. **FlightDelay-Decade** is a classification benchmark with enough rows to actually exercise tree ensembles.
+
+**NYCTaxi-2023** is included as the "large tabular" pick — once your AutoML library handles 100M rows, this is where you test it.
+
+## What's missing
+
+A solid mixed-type tabular benchmark with documented missingness. Most "missingness" datasets in the wild are missing-at-random by construction, which is the easy case.`,
+  },
+  {
+    id: "col-010",
+    slug: "code-completion-corpora",
+    title: "Code completion datasets",
+    description:
+      "Source-code corpora that the modern code-LM teams actually fine-tune on.",
+    curator: curators[1],
+    tag: "Code",
+    facets: {
+      function: "fine-tuning",
+      audience: "ml-engineers",
+    },
+    datasetSlugs: [
+      "stackoverflow-code-pairs",
+      "codesearchnet-refined",
+      "openwebmath-plus",
+      "arxiv-abstracts-2025",
+      "wikitext-103-refined",
+    ],
+    createdAt: "2026-02-12",
+    updatedAt: "2026-05-04",
+    note: `## Why the obvious answer isn't enough
+
+Most code-LM teams start with The Stack and ship something workable. The four corpora below are what they reach for *next* when they need a behavior the base corpus can't deliver.
+
+## The picks
+
+**StackOverflow-Code-Pairs** gives you natural-language ↔ code pairs at scale. Use it for explainability, docstring generation, and "explain this snippet" fine-tunes.
+
+**CodeSearchNet-Refined** is the standard for code → docstring tasks. The 2024 re-cleaning fixed the language-imbalance problem (it used to be 70% Python, now it's 35%).
+
+**OpenWebMath-Plus** is here because math-and-code overlap is the difference between a useful and a useless code model.
+
+## What I won't recommend
+
+The bare-form The Stack. Use the curated subsets — the unfiltered version still has license-confused code that'll hurt downstream.`,
+  },
+  {
+    id: "col-011",
+    slug: "recently-updated",
+    title: "Updated this month — fresh picks",
+    description:
+      "Collections refreshed in the last 30 days. The most recent thinking on what's worth using.",
+    curator: curators[0],
+    tag: "Fresh",
+    facets: {
+      audience: "ml-engineers",
+    },
+    datasetSlugs: [
+      "wikitext-103-refined",
+      "openwebmath-plus",
+      "audioset-filtered",
+      "librispeech-clean-2024",
+      "openimages-filtered",
+      "fashion-mnist-pro",
+    ],
+    createdAt: "2026-05-01",
+    updatedAt: "2026-05-15",
+    note: `## What this is
+
+A rolling cross-domain pick of datasets that either *appeared* or got a *substantive update* in the last 30 days. Use as the discovery feed when you just want to know what's new.
+
+## How I choose
+
+Rules: (1) the update changed more than the README, (2) the change is documented in a release notes file, (3) the maintainer responds when you file an issue.
+
+That last bullet eliminates more candidates than the first two combined.
+
+## What you'll find here
+
+This month leaned hard on NLP and audio — see the picks above for what's freshest. CV updates were quieter; vision teams seem to be in foundation-model holding pattern.`,
+  },
+  {
+    id: "col-012",
+    slug: "low-resource-languages",
+    title: "Low-resource languages — corpora & lexicons",
+    description:
+      "Genuinely useful corpora for languages with under 1M Wikipedia tokens.",
+    curator: curators[2],
+    tag: "Low-resource NLP",
+    facets: {
+      audience: "researchers",
+    },
+    datasetSlugs: [
+      "multilegal-eu",
+      "commoncrawl-curated-2024",
+      "reddit-dialog-7m",
+      "wikitext-103-refined",
+      "arxiv-abstracts-2025",
+    ],
+    createdAt: "2026-03-12",
+    updatedAt: "2026-04-20",
+    note: `## The "is there anything in my language" question
+
+If you work on an under-resourced language, the answer is usually "barely." The five corpora here are the closest thing to a starting kit.
+
+## The picks
+
+**MultiLegal-EU** is the gold-standard *parallel* corpus — sentence-aligned across 23 EU languages, with Maltese and Irish carrying enough text to actually train on.
+
+**CommonCrawl-Curated-2024** is the only way to get pretraining-scale text in many low-resource languages, *but* the per-language filtering is up to you and the noise is real.
+
+The rest are baselines — useful primarily as cross-lingual transfer anchors.
+
+## What we still need
+
+A community-curated South Asian corpus. Tamil, Telugu, Bengali, Marathi all have nothing comparable to the EU set. This is the highest-value gap in open NLP data right now.`,
+  },
+  {
+    id: "col-013",
+    slug: "synthetic-datasets-trustworthy",
+    title: "Synthetic datasets you can trust",
+    description:
+      "Synthetic corpora whose generation methodology is documented well enough to actually audit.",
+    curator: curators[2],
+    tag: "Synthetic",
+    facets: {
+      function: "training",
+      industry: "research",
+      audience: "ml-engineers",
+    },
+    datasetSlugs: [
+      "credit-risk-synth",
+      "medical-notes-synthetic",
+      "facemask-crowd",
+      "openwebmath-plus",
+    ],
+    createdAt: "2026-02-26",
+    updatedAt: "2026-04-15",
+    note: `## Why this list
+
+Synthetic data shipped without a methodology paper is essentially un-auditable — you can't tell if the generator is just memorizing a training distribution. The picks below all publish their generation process.
+
+## The picks
+
+**CreditRisk-Synth** is the cleanest example of "calibrated synthetic": aggregate statistics match a documented real source, but no individual is recoverable.
+
+**MedicalNotes-Synthetic** is the only medical NLP corpus I'd let a hobbyist touch — zero PHI risk by construction.
+
+**FaceMask-Crowd** is partly synthetic (compositing). The compositing pipeline is documented and the seams are visible if you look, which I prefer to invisible-and-undocumented.
+
+**OpenWebMath-Plus** has a synthetic answer-key layer; the generation prompts and validation rules are public.
+
+## What I won't recommend
+
+Any "synthetic" dataset that doesn't disclose its generator architecture. The marketing copy is uniformly "indistinguishable from real" and the empirical answer is uniformly "no, you can tell from a kernel-density plot."`,
+  },
 ]
 
-export function getCollections(): Collection[] {
-  return collections.slice()
+interface CollectionFilters {
+  function?: string
+  industry?: string
+  audience?: string
+  /** "recently-updated" → updatedAt within the past 30 days. */
+  freshness?: string
+}
+
+const _RECENT_DAYS = 30
+
+function _matchesFilters(c: Collection, f: CollectionFilters): boolean {
+  if (f.function && c.facets?.function !== f.function) return false
+  if (f.industry && c.facets?.industry !== f.industry) return false
+  if (f.audience && c.facets?.audience !== f.audience) return false
+  if (f.freshness === "recently-updated") {
+    const ageMs = Date.now() - +new Date(c.updatedAt)
+    if (ageMs > _RECENT_DAYS * 24 * 60 * 60 * 1000) return false
+  }
+  return true
+}
+
+export function getCollections(filters?: CollectionFilters): Collection[] {
+  if (!filters || Object.keys(filters).length === 0) return collections.slice()
+  return collections.filter((c) => _matchesFilters(c, filters))
 }
 
 export function getCollectionBySlug(slug: string): Collection | null {
@@ -1854,4 +2156,27 @@ export function getCollectionsByCurator(
   return collections.filter(
     (c) => c.curator.id === curatorId && c.slug !== excludeSlug
   )
+}
+
+export interface CollectionFacetOptions {
+  /** Distinct ``facets.function`` values across the corpus. */
+  functions: string[]
+  /** Distinct ``facets.industry`` values across the corpus. */
+  industries: string[]
+  /** Static list — the "freshness" axis only has one knob today. */
+  freshness: string[]
+}
+
+export function getCollectionFacets(): CollectionFacetOptions {
+  const functions = new Set<string>()
+  const industries = new Set<string>()
+  for (const c of collections) {
+    if (c.facets?.function) functions.add(c.facets.function)
+    if (c.facets?.industry) industries.add(c.facets.industry)
+  }
+  return {
+    functions: Array.from(functions).sort(),
+    industries: Array.from(industries).sort(),
+    freshness: ["recently-updated"],
+  }
 }
