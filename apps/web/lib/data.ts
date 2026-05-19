@@ -279,14 +279,28 @@ export async function getCollections(
   filters?: CollectionListFilters
 ): Promise<Collection[]> {
   if (useMock) return mock.getCollections(filters)
-  return api.getCollections(filters)
+  // The backend's collections endpoint isn't always available (the
+  // collections table migration is still pending), so we fall back to
+  // the curated mock corpus rather than serving an empty grid. The rest
+  // of the site keeps talking to the live API as normal.
+  try {
+    const rows = await api.getCollections(filters)
+    return rows.length > 0 ? rows : mock.getCollections(filters)
+  } catch {
+    return mock.getCollections(filters)
+  }
 }
 
 export async function getCollectionBySlug(
   slug: string
 ): Promise<Collection | null> {
   if (useMock) return mock.getCollectionBySlug(slug)
-  return api.getCollectionBySlug(slug)
+  try {
+    const row = await api.getCollectionBySlug(slug)
+    return row ?? mock.getCollectionBySlug(slug)
+  } catch {
+    return mock.getCollectionBySlug(slug)
+  }
 }
 
 export async function getCollectionsByCurator(
@@ -294,7 +308,14 @@ export async function getCollectionsByCurator(
   excludeSlug?: string
 ): Promise<Collection[]> {
   if (useMock) return mock.getCollectionsByCurator(curatorId, excludeSlug)
-  return api.getCollectionsByCurator(curatorId, excludeSlug)
+  try {
+    const rows = await api.getCollectionsByCurator(curatorId, excludeSlug)
+    return rows.length > 0
+      ? rows
+      : mock.getCollectionsByCurator(curatorId, excludeSlug)
+  } catch {
+    return mock.getCollectionsByCurator(curatorId, excludeSlug)
+  }
 }
 
 export interface CollectionFacetOptions {
@@ -305,7 +326,14 @@ export interface CollectionFacetOptions {
 
 export async function getCollectionFacets(): Promise<CollectionFacetOptions> {
   if (useMock) return mock.getCollectionFacets()
-  return api.getCollectionFacets()
+  try {
+    const facets = await api.getCollectionFacets()
+    const hasAny =
+      facets.functions.length + facets.industries.length + facets.freshness.length > 0
+    return hasAny ? facets : mock.getCollectionFacets()
+  } catch {
+    return mock.getCollectionFacets()
+  }
 }
 
 // Legacy synchronous exports — only used by mock-driven surfaces.
