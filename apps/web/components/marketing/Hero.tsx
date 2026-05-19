@@ -1,6 +1,6 @@
 "use client"
 
-import { useRef } from "react"
+import { Fragment, useRef } from "react"
 import { motion } from "framer-motion"
 
 import {
@@ -52,38 +52,40 @@ export function Hero() {
         >
           <div>
             {LINE_1.map((word, i) => (
-              <motion.span
-                key={`l1-${i}`}
-                initial={{ opacity: 0, y: 16 }}
-                animate={{ opacity: 1, y: 0 }}
-                transition={{
-                  duration: 0.4,
-                  delay: 0.1 + i * WORD_DELAY,
-                  ease: "easeOut",
-                }}
-                className="inline-block"
-              >
-                {word}
+              <Fragment key={`l1-${i}`}>
+                <motion.span
+                  initial={{ opacity: 0, y: 16 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  transition={{
+                    duration: 0.4,
+                    delay: 0.1 + i * WORD_DELAY,
+                    ease: "easeOut",
+                  }}
+                  className="inline-block"
+                >
+                  {word}
+                </motion.span>
                 {i < LINE_1.length - 1 ? " " : ""}
-              </motion.span>
+              </Fragment>
             ))}
           </div>
           <div className="text-accent">
             {LINE_2.map((word, i) => (
-              <motion.span
-                key={`l2-${i}`}
-                initial={{ opacity: 0, y: 16 }}
-                animate={{ opacity: 1, y: 0 }}
-                transition={{
-                  duration: 0.4,
-                  delay: 0.1 + LINE_2_OFFSET + (LINE_1.length + i) * WORD_DELAY,
-                  ease: "easeOut",
-                }}
-                className="inline-block"
-              >
-                {word}
+              <Fragment key={`l2-${i}`}>
+                <motion.span
+                  initial={{ opacity: 0, y: 16 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  transition={{
+                    duration: 0.4,
+                    delay: 0.1 + LINE_2_OFFSET + (LINE_1.length + i) * WORD_DELAY,
+                    ease: "easeOut",
+                  }}
+                  className="inline-block"
+                >
+                  {word}
+                </motion.span>
                 {i < LINE_2.length - 1 ? " " : ""}
-              </motion.span>
+              </Fragment>
             ))}
           </div>
         </h1>
