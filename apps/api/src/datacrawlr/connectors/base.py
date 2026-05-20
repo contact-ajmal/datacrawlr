@@ -20,7 +20,13 @@ from typing import Any, ClassVar
 from pydantic import BaseModel, ConfigDict, HttpUrl
 
 from datacrawlr.compliance.rate_limit import RateLimiter
-from datacrawlr.models.enums import ModelSourcePlatform, SourceKind, SourcePlatform
+from datacrawlr.models.enums import (
+    BenchmarkName,
+    BenchmarkSource,
+    ModelSourcePlatform,
+    SourceKind,
+    SourcePlatform,
+)
 from datacrawlr.utils.http import HttpClient
 from datacrawlr.utils.logger import get_logger
 
@@ -59,6 +65,29 @@ class RawModel(BaseModel):
     source_url: HttpUrl
 
 
+class RawBenchmarkScore(BaseModel):
+    """One pre-normalization benchmark result.
+
+    The benchmark lane never creates models; the normalizer looks the
+    model up by :attr:`model_huggingface_repo` and silently skips when
+    no match exists (the score will be picked up on the next pass
+    once the model connector has indexed the row).
+
+    ``raw_row`` carries the full upstream record for audit so the
+    operator can drill into a score that looks wrong.
+    """
+
+    model_config = ConfigDict(extra="ignore")
+
+    model_huggingface_repo: str
+    benchmark: BenchmarkName
+    score: float
+    score_format: str = "percent"
+    source: BenchmarkSource
+    measured_at: datetime
+    raw_row: dict[str, Any] = {}
+
+
 class ConnectorContext(BaseModel):
     """State passed into a connector run.
 
@@ -79,14 +108,16 @@ class ConnectorResult(BaseModel):
     """One batch of fetched items plus paging state.
 
     Dataset connectors populate ``datasets``; model connectors populate
-    ``models``. The two lists are independent so a single result object
-    can carry either kind without a discriminator at the call site.
+    ``models``; benchmark connectors populate ``scores``. The three
+    lists are independent so a single result object can carry any
+    kind without a discriminator at the call site.
     """
 
     model_config = ConfigDict(extra="ignore")
 
     datasets: list[RawDataset] = []
     models: list[RawModel] = []
+    scores: list[RawBenchmarkScore] = []
     next_cursor: str | None = None
     has_more: bool = False
     errors: list[str] = []
@@ -194,6 +225,15 @@ class BaseConnector(ABC):
             from datacrawlr.connectors.registry import register_model_connector
 
             register_model_connector(cls)
+        elif kind == SourceKind.BENCHMARKS.value:
+            # Benchmark connectors live in their own registry — they
+            # share the ``"huggingface"`` platform string with the HF
+            # Models connector, but the source_platform value alone
+            # isn't enough to disambiguate, so we key benchmarks by
+            # (platform, source_name) under the hood.
+            from datacrawlr.connectors.registry import register_benchmark_connector
+
+            register_benchmark_connector(cls)
         else:
             from datacrawlr.connectors.registry import register
 

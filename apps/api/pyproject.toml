@@ -36,6 +36,7 @@ dependencies = [
     "openai",
     "beautifulsoup4",
     "prometheus-client",
+    "datasets>=4.8.5",
 ]
 
 [project.optional-dependencies]

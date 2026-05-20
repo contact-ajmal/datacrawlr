@@ -656,8 +656,13 @@ class ModelRow(UUIDPrimaryKeyMixin, Base):
     # --- Performance -----------------------------------------------------
     # Per-benchmark detail lives in :class:`BenchmarkScoreRow`; the two
     # columns below are the precomputed aggregates the trending /
-    # leaderboard surfaces read at scrape time.
+    # leaderboard surfaces read at scrape time. ``composite_rank`` is
+    # populated by the nightly ``enrich.recompute_composite_ranks``
+    # batch — too expensive to maintain on every per-score upsert, so
+    # the live composite_score lands first and the global rank
+    # backfills once a day.
     composite_score: Mapped[float | None] = mapped_column(Float, nullable=True)
+    composite_rank: Mapped[int | None] = mapped_column(Integer, nullable=True)
     arena_elo: Mapped[int | None] = mapped_column(Integer, nullable=True)
 
     # --- Temporal --------------------------------------------------------
@@ -703,6 +708,7 @@ class ModelRow(UUIDPrimaryKeyMixin, Base):
         Index("ix_models_source_platform", "source_platform"),
         Index("ix_models_parameters_desc", "parameters"),
         Index("ix_models_composite_score_desc", "composite_score"),
+        Index("ix_models_composite_rank", "composite_rank"),
         Index("ix_models_popularity_score_desc", "popularity_score"),
         Index("ix_models_released_at_desc", "released_at"),
         Index("ix_models_model_family", "model_family"),

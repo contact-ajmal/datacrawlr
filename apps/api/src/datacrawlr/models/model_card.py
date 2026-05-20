@@ -178,9 +178,12 @@ class Model(BaseModel):
 
     # --- Performance -----------------------------------------------------
     benchmark_scores: list[BenchmarkScore] = Field(default_factory=list)
-    # Aggregated, computed in the enrichment phase. 0-100, weighted across
-    # the trusted leaderboards.
+    # Aggregated, computed in the enrichment phase. 0-100, weighted
+    # across the trusted leaderboards. ``composite_rank`` is the
+    # nightly batch result — 1 = best — so a freshly-indexed model
+    # gets a score immediately and a rank on the next nightly tick.
     composite_score: float | None = None
+    composite_rank: int | None = None
     arena_elo: int | None = None
 
     # --- Temporal --------------------------------------------------------

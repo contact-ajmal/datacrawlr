@@ -1162,5 +1162,112 @@ async def _discover(*, doi: str, depth: int, max_expansions: int) -> None:
     )
 
 
+# ---------------------------------------------------------------------------
+# harvest-benchmarks
+# ---------------------------------------------------------------------------
+
+
+@app.command("harvest-benchmarks")
+def harvest_benchmarks_cmd(
+    source: str = typer.Option(
+        "Open LLM Leaderboard",
+        "--source",
+        help="Benchmark connector source_name (default: Open LLM Leaderboard).",
+    ),
+    batch_size: int = typer.Option(
+        500,
+        "--batch-size",
+        "-b",
+        min=1,
+        help="Scores emitted per batch fetch.",
+    ),
+) -> None:
+    """Pull benchmark scores from a published leaderboard dataset.
+
+    Streams the leaderboard's HF dataset, normalizes each score row,
+    looks up the matching model by ``huggingface_repo``, and upserts
+    into ``benchmark_scores``. Scores for models we haven't indexed
+    yet are silently skipped — they'll get picked up on the next
+    harvest once the HF Models crawler catches the row.
+    """
+    asyncio.run(_harvest_benchmarks(source=source, batch_size=batch_size))
+
+
+async def _harvest_benchmarks(*, source: str, batch_size: int) -> None:
+    import uuid as _uuid
+
+    from datacrawlr.compliance.rate_limit import RateLimiter
+    from datacrawlr.connectors.base import ConnectorContext
+    from datacrawlr.connectors.registry import get_benchmark_connector
+    from datacrawlr.tasks.benchmarks import _normalize_benchmark_async
+    from datacrawlr.utils.http import HttpClient
+
+    try:
+        connector_cls = get_benchmark_connector(source)
+    except Exception as exc:
+        console.print(f"[red]no benchmark connector named {source!r}[/]: {exc}")
+        raise typer.Exit(code=2) from exc
+
+    # Look up the SourceRow so the connector inherits its config + last_run_at.
+    sm = get_sessionmaker()
+    async with sm() as session:
+        row = await SourceRepository().get_by_name(session, source)
+
+    rate_limiter = RateLimiter(rps=row.rate_limit_rps if row else 1.0)
+    async with HttpClient(
+        base_url=row.base_url if row else "https://huggingface.co"
+    ) as http:
+        connector = connector_cls(
+            http,
+            rate_limiter,
+            source_config=dict(row.config or {}) if row else {},
+        )
+        ctx = ConnectorContext(
+            source_id=row.id if row else _uuid.uuid4(),
+            last_run_at=row.last_success_at if row else None,
+            cursor=None,
+            config=dict(row.config or {}) if row else {},
+        )
+        result = await connector.fetch_batch(ctx, batch_size=batch_size)
+
+    console.print(
+        f"fetched [bold]{len(result.scores)}[/] benchmark scores "
+        f"from [cyan]{source}[/]"
+    )
+    persisted = 0
+    skipped = 0
+    for raw in result.scores:
+        outcome = await _normalize_benchmark_async(raw.model_dump(mode="json"))
+        if outcome.get("status") == "ok":
+            persisted += 1
+        else:
+            skipped += 1
+    console.print(
+        f"persisted={persisted} skipped_unknown_model={skipped}"
+    )
+
+
+# ---------------------------------------------------------------------------
+# recompute-composite-ranks
+# ---------------------------------------------------------------------------
+
+
+@app.command("recompute-composite-ranks")
+def recompute_composite_ranks_cmd() -> None:
+    """Re-rank every model by ``composite_score`` and write composite_rank.
+
+    Same code path the nightly Celery beat job runs. Useful as a
+    manual trigger after a fresh benchmark harvest so the leaderboard
+    UI reflects the new scores immediately.
+    """
+    from datacrawlr.tasks.benchmarks import _recompute_composite_ranks_async
+
+    result = asyncio.run(_recompute_composite_ranks_async())
+    console.print(
+        f"[green]ranked[/] {result['ranked']} model(s); "
+        f"cleared {result['cleared_stale']} stale rank(s)"
+    )
+
+
 if __name__ == "__main__":  # pragma: no cover
     app()

@@ -43,6 +43,15 @@ def apply_schedule() -> None:
                 "schedule": crontab(day_of_week=0, hour=3, minute=0),
                 "options": {"expires": 21_600},
             },
+            # M1.4: nightly composite-rank recompute. Daily so a fresh
+            # leaderboard harvest lands a new global ranking the next
+            # morning. 03:00 UTC sits in the low-traffic window
+            # between the weekly heavy jobs.
+            "recompute-composite-ranks": {
+                "task": "enrich.recompute_composite_ranks",
+                "schedule": crontab(hour=3, minute=0),
+                "options": {"expires": 3_600},
+            },
         }
     )
 

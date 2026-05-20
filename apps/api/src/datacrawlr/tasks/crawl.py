@@ -32,6 +32,7 @@ from datacrawlr.compliance.rate_limit import RateLimiter
 from datacrawlr.connectors.base import ConnectorContext
 from datacrawlr.connectors.registry import (
     ConnectorRegistrationError,
+    get_benchmark_connector,
     get_connector,
     get_model_connector,
 )
@@ -40,6 +41,7 @@ from datacrawlr.db.session import get_sessionmaker
 from datacrawlr.models.enums import ModelSourcePlatform, SourceKind, SourcePlatform
 from datacrawlr.models.orm import CrawlLogRow, SourceRow
 from datacrawlr.tasks._lifecycle import task_lifecycle
+from datacrawlr.tasks.benchmarks import normalize_benchmark_task
 from datacrawlr.tasks.celery_app import app
 from datacrawlr.tasks.normalize import normalize_dataset_task, normalize_model_task
 from datacrawlr.utils.http import HttpClient
@@ -128,6 +130,11 @@ async def _run_source_crawl_inner(
                 connector_cls = get_model_connector(
                     ModelSourcePlatform(_platform_value(source.platform))
                 )
+            elif kind == SourceKind.BENCHMARKS.value:
+                # Benchmark connectors are keyed by source_name —
+                # multiple connectors share ``ModelSourcePlatform.HUGGINGFACE``
+                # so the source row's own name is the discriminator.
+                connector_cls = get_benchmark_connector(source.name)
             else:
                 connector_cls = get_connector(source.platform)
         except ConnectorRegistrationError as exc:
@@ -195,10 +202,10 @@ async def _run_source_crawl_inner(
                     duration_ms=duration_ms,
                 )
 
-                # Datasets and models are reported on separate fields of
-                # ConnectorResult; a single result might carry one or
-                # the other (never both for a given connector). We fan
-                # both out to keep crawl.py agnostic to lane.
+                # Datasets, models, and benchmark scores are reported
+                # on separate fields of ConnectorResult; a single
+                # result typically carries one of the three. We fan
+                # all three out to keep crawl.py agnostic to lane.
                 for raw in result.datasets:
                     normalize_dataset_task.delay(
                         raw.model_dump(mode="json"),
@@ -209,6 +216,11 @@ async def _run_source_crawl_inner(
                     normalize_model_task.delay(
                         raw_model.model_dump(mode="json"),
                         _platform_value(platform),
+                    )
+                    stats["datasets_seen"] += 1
+                for raw_score in result.scores:
+                    normalize_benchmark_task.delay(
+                        raw_score.model_dump(mode="json"),
                     )
                     stats["datasets_seen"] += 1
                 stats["errors_count"] += len(result.errors)
