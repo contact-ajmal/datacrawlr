@@ -22,6 +22,17 @@ from datacrawlr.enrichment.embedding import EmbeddingEnricher
 from datacrawlr.enrichment.license_analyzer import LicenseAnalyzer
 from datacrawlr.enrichment.ml_task_classifier import MLTaskClassifier
 from datacrawlr.enrichment.modality_detector import ModalityRefiner
+from datacrawlr.enrichment.model_ai_summary import ModelAISummaryEnricher
+from datacrawlr.enrichment.model_embedding import ModelEmbeddingEnricher
+from datacrawlr.enrichment.model_license import (
+    ModelLicenseAnalyzer,
+    ModelLicenseWarner,
+)
+from datacrawlr.enrichment.model_pipeline import (
+    ModelEnricher,
+    ModelEnrichmentPipeline,
+)
+from datacrawlr.enrichment.model_quality import ModelQualityScorer
 from datacrawlr.enrichment.pipeline import Enricher, EnrichmentPipeline
 from datacrawlr.enrichment.quality import QualityScorer
 
@@ -48,6 +59,26 @@ def default_pipeline() -> EnrichmentPipeline:
     )
 
 
+def default_model_pipeline() -> ModelEnrichmentPipeline:
+    """Production chain for the Model index.
+
+    Order: license analyzer → license warner → embedding → AI summary
+    → quality scorer. Priorities are baked into each enricher; the
+    pipeline just sorts them. License analysis runs first so the
+    intelligence + warnings exist before the quality scorer counts
+    "has license" and before the AI summary references the risk.
+    """
+    return ModelEnrichmentPipeline(
+        [
+            ModelLicenseAnalyzer(),
+            ModelLicenseWarner(),
+            ModelEmbeddingEnricher(),
+            ModelAISummaryEnricher(),
+            ModelQualityScorer(),
+        ]
+    )
+
+
 __all__ = [
     "AISummaryEnricher",
     "EmbeddingEnricher",
@@ -56,6 +87,14 @@ __all__ = [
     "LicenseAnalyzer",
     "MLTaskClassifier",
     "ModalityRefiner",
+    "ModelAISummaryEnricher",
+    "ModelEmbeddingEnricher",
+    "ModelEnricher",
+    "ModelEnrichmentPipeline",
+    "ModelLicenseAnalyzer",
+    "ModelLicenseWarner",
+    "ModelQualityScorer",
     "QualityScorer",
+    "default_model_pipeline",
     "default_pipeline",
 ]

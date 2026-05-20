@@ -19,10 +19,13 @@ import asyncio
 import uuid
 from typing import Any
 
+from sqlalchemy import select
+
 from datacrawlr.db.session import get_sessionmaker
-from datacrawlr.enrichment import default_pipeline
+from datacrawlr.enrichment import default_model_pipeline, default_pipeline
 from datacrawlr.models.dataset import Dataset
-from datacrawlr.models.orm import DatasetRow
+from datacrawlr.models.model_card import BenchmarkScore, Model
+from datacrawlr.models.orm import BenchmarkScoreRow, DatasetRow, ModelRow
 from datacrawlr.tasks._lifecycle import task_lifecycle
 from datacrawlr.tasks.celery_app import app
 from datacrawlr.utils.logger import get_logger
@@ -128,11 +131,20 @@ def _diff_apply(row: DatasetRow, enriched: Dataset) -> dict[str, Any]:
 def _dump(value: Any) -> Any:
     """Render an ORM-side value into the same shape Pydantic's
     ``model_dump(mode='json')`` produces — so the diff doesn't trip on
-    cosmetic dict / model differences."""
+    cosmetic dict / model differences.
+
+    Also coerces pgvector / numpy array-like values into plain
+    ``list[float]`` so equality comparison against the Pydantic
+    ``embedding`` field's JSON dump doesn't blow up on
+    ``ValueError: truth value of an array...``.
+    """
     if value is None:
         return None
     if hasattr(value, "model_dump"):
         return value.model_dump(mode="json")
+    # numpy / pgvector arrays expose ``.tolist()``; lists themselves do too.
+    if hasattr(value, "tolist") and not isinstance(value, list):
+        return [float(x) for x in value.tolist()]
     if isinstance(value, list):
         return [_dump(v) for v in value]
     if hasattr(value, "value"):  # StrEnum
@@ -277,9 +289,118 @@ async def _ai_summary_inner(dataset_id: str) -> dict[str, Any]:
     }
 
 
+# --------------------------------------------------------------------------
+# Model enrichment
+# --------------------------------------------------------------------------
+
+
+# Fields the model enrichment chain may touch — same shape as the
+# dataset-side list so the diff stays narrow.
+_MODEL_ENRICHED_FIELDS: tuple[str, ...] = (
+    "license_intelligence",
+    "embedding",
+    "embedding_model_version",
+    "metadata_quality_score",
+    "ai_summary",
+    "ai_insights",
+    "warnings",
+)
+
+
+@app.task(name="enrich.model")  # type: ignore[untyped-decorator]
+def enrich_model_task(model_id: str) -> dict[str, Any]:
+    """Run the model enrichment chain over one ``models`` row."""
+    return asyncio.run(_enrich_model_async(model_id))
+
+
+async def _enrich_model_async(model_id: str) -> dict[str, Any]:
+    async with task_lifecycle():
+        return await _enrich_model_inner(model_id)
+
+
+async def _enrich_model_inner(model_id: str) -> dict[str, Any]:
+    sm = get_sessionmaker()
+    async with sm() as session:
+        row = await session.get(ModelRow, uuid.UUID(model_id))
+        if row is None:
+            log.warning("enrich_model_missing", model_id=model_id)
+            return {"status": "missing", "model_id": model_id}
+
+        # Attach benchmark scores so the quality + AI-summary stages
+        # see them. The ORM row carries scores in a separate table;
+        # the Pydantic Model takes them inline.
+        scores_stmt = select(BenchmarkScoreRow).where(
+            BenchmarkScoreRow.model_id == row.id
+        )
+        score_rows = list((await session.execute(scores_stmt)).scalars().all())
+
+        model = Model.model_validate(row, from_attributes=True)
+        if score_rows:
+            model = model.model_copy(
+                update={
+                    "benchmark_scores": [
+                        BenchmarkScore(
+                            benchmark=s.benchmark,
+                            score=s.score,
+                            score_format=s.score_format,
+                            rank=s.rank,
+                            measured_at=s.measured_at,
+                            source=s.source,
+                            notes=s.notes,
+                        )
+                        for s in score_rows
+                    ]
+                }
+            )
+
+        pipeline = default_model_pipeline()
+        enriched = await pipeline.run(model)
+
+        changes = _diff_apply_model(row, enriched)
+        if changes:
+            await session.commit()
+        else:
+            await session.rollback()
+
+    log.info(
+        "enrich_model_done",
+        model_id=model_id,
+        slug=enriched.slug,
+        changed=list(changes.keys()),
+        quality=enriched.metadata_quality_score,
+    )
+    return {
+        "status": "enriched" if changes else "noop",
+        "model_id": model_id,
+        "slug": enriched.slug,
+        "changed_fields": list(changes.keys()),
+        "metadata_quality_score": enriched.metadata_quality_score,
+    }
+
+
+def _diff_apply_model(row: ModelRow, enriched: Model) -> dict[str, Any]:
+    """Write only the columns whose value actually changed.
+
+    Same diff semantics as the dataset-side ``_diff_apply``: dump the
+    Pydantic Model in JSON mode, compare against the ORM-side value
+    rendered with :func:`_dump`, set + record changes per field.
+    """
+    payload = enriched.model_dump(mode="json", include=set(_MODEL_ENRICHED_FIELDS))
+    changes: dict[str, Any] = {}
+    for field in _MODEL_ENRICHED_FIELDS:
+        new_value = payload.get(field)
+        current = getattr(row, field)
+        current_dump = _dump(current)
+        if current_dump != new_value:
+            setattr(row, field, new_value)
+            changes[field] = new_value
+    return changes
+
+
 __all__ = [
     "ai_summary_task",
     "app",
     "embed_dataset_task",
     "enrich_dataset_task",
+    "enrich_model_task",
 ]

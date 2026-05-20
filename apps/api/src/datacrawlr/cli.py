@@ -1248,6 +1248,103 @@ async def _harvest_benchmarks(*, source: str, batch_size: int) -> None:
 
 
 # ---------------------------------------------------------------------------
+# generate-model-summaries / recompute-model-embeddings
+# ---------------------------------------------------------------------------
+
+
+@app.command("generate-model-summaries")
+def generate_model_summaries_cmd(
+    missing_only: bool = typer.Option(
+        True,
+        "--missing-only/--all",
+        help="Only summarize models where ai_summary IS NULL (default).",
+    ),
+    limit: int | None = typer.Option(
+        None,
+        "--limit",
+        help="Stop after this many models (handy for free-tier rationing).",
+    ),
+) -> None:
+    """Run the model enrichment chain to populate ``ai_summary`` + insights.
+
+    Uses the same OpenRouter / LLMBudget infrastructure as the
+    dataset summary job; commercial-API spend and free-tier request
+    counts share one process-wide budget across both jobs.
+
+    Free-tier note: at the default 200 req/day cap, backfilling a
+    fresh model index of ~5,000 entries takes roughly 25 days. Add a
+    funded OpenRouter key + paid LLM_MODEL if you need this sooner.
+    """
+    asyncio.run(_run_model_enrich(missing_only=missing_only, limit=limit))
+
+
+@app.command("recompute-model-embeddings")
+def recompute_model_embeddings_cmd(
+    missing_only: bool = typer.Option(
+        True,
+        "--missing-only/--all",
+        help="Only embed models where embedding IS NULL (default).",
+    ),
+    limit: int | None = typer.Option(
+        None,
+        "--limit",
+        help="Stop after this many models.",
+    ),
+) -> None:
+    """Re-run the embedding stage of the model enrichment chain.
+
+    Useful after swapping the SentenceTransformer model — pass
+    ``--all`` to re-embed everything against the new checkpoint.
+    """
+    asyncio.run(_run_model_enrich(missing_only=missing_only, limit=limit))
+
+
+async def _run_model_enrich(*, missing_only: bool, limit: int | None) -> None:
+    from sqlalchemy import func, select
+
+    from datacrawlr.models.orm import ModelRow
+    from datacrawlr.tasks.enrich import _enrich_model_async
+
+    sm = get_sessionmaker()
+    async with sm() as session:
+        stmt = select(ModelRow.id)
+        if missing_only:
+            stmt = stmt.where(ModelRow.ai_summary.is_(None))
+        if limit is not None:
+            stmt = stmt.limit(limit)
+        count_stmt = select(func.count()).select_from(stmt.subquery())
+        total = (await session.execute(count_stmt)).scalar_one()
+        ids = list((await session.execute(stmt)).scalars().all())
+
+    if not ids:
+        console.print("[green]nothing to enrich.[/]")
+        return
+
+    console.print(
+        f"Enriching [bold]{len(ids)}[/] of [bold]{total}[/] model(s); "
+        "AI summary calls share the free-tier LLM budget with the dataset job."
+    )
+
+    enriched = 0
+    skipped = 0
+    failed = 0
+    for model_id in ids:
+        try:
+            outcome = await _enrich_model_async(str(model_id))
+        except Exception as exc:  # pragma: no cover — defensive
+            failed += 1
+            log.warning("model_enrich_failed", model_id=str(model_id), error=str(exc))
+            continue
+        if outcome.get("status") == "enriched":
+            enriched += 1
+        else:
+            skipped += 1
+    console.print(
+        f"done. enriched={enriched} no-op={skipped} failed={failed}"
+    )
+
+
+# ---------------------------------------------------------------------------
 # recompute-composite-ranks
 # ---------------------------------------------------------------------------
 

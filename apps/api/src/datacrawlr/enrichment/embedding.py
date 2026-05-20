@@ -166,4 +166,28 @@ def _load_model(model_name: str) -> Any:
     return model
 
 
-__all__ = ["DEFAULT_MODEL", "MAX_REPR_CHARS", "EmbeddingEnricher"]
+async def embed_text(text: str, *, model_name: str = DEFAULT_MODEL) -> list[float]:
+    """Embed a free-form string into a unit-norm 384-d vector.
+
+    Module-level helper so the model-side ``ModelEmbeddingEnricher``
+    can reuse the SentenceTransformer cache without instantiating an
+    :class:`EmbeddingEnricher` (which is dataset-typed). CPU-bound;
+    offloads to the default executor.
+    """
+    import asyncio as _asyncio
+
+    model = _load_model(model_name)
+    loop = _asyncio.get_running_loop()
+    vector = await loop.run_in_executor(
+        None,
+        lambda: model.encode(text, normalize_embeddings=True),
+    )
+    return [float(x) for x in vector.tolist()]
+
+
+__all__ = [
+    "DEFAULT_MODEL",
+    "MAX_REPR_CHARS",
+    "EmbeddingEnricher",
+    "embed_text",
+]

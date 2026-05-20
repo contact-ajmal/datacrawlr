@@ -241,12 +241,17 @@ class OpenRouterClient(LLMClient):
                 "OPENROUTER_FREE_FALLBACK_MODELS is empty — cannot route "
                 "openrouter/auto:free without at least one :free model id."
             )
+        # OpenRouter rejects ``extra_body.models`` arrays with more
+        # than 3 entries (HTTP 400). Cap at 3 fallbacks so we send at
+        # most primary + 3 = 4 candidate models on any one call;
+        # additional entries in the configured chain stay as
+        # documentation but won't fire.
         return await self._send(
             system,
             user,
             max_tokens=max_tokens,
             model=self._free_chain[0],
-            extra_models=list(self._free_chain[1:]),
+            extra_models=list(self._free_chain[1:4]),
         )
 
     async def _complete_with_fallback(
