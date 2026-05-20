@@ -357,7 +357,27 @@ async def _enrich_model_inner(model_id: str) -> dict[str, Any]:
         enriched = await pipeline.run(model)
 
         changes = _diff_apply_model(row, enriched)
-        if changes:
+
+        # Link the enriched model into the dataset graph. The linker
+        # writes ``model_dataset_links`` rows directly; we commit
+        # together with the in-row changes so a failure in either
+        # rolls the whole pass back.
+        from datacrawlr.enrichment.dataset_linker import ModelDatasetLinker
+
+        links_written = 0
+        try:
+            links_written = await ModelDatasetLinker().link(
+                enriched, session, model_row_id=row.id
+            )
+        except Exception as exc:  # pragma: no cover — defensive
+            log.warning(
+                "model_dataset_linker_failed",
+                model_id=model_id,
+                error=str(exc),
+                error_type=type(exc).__name__,
+            )
+
+        if changes or links_written:
             await session.commit()
         else:
             await session.rollback()
@@ -368,14 +388,100 @@ async def _enrich_model_inner(model_id: str) -> dict[str, Any]:
         slug=enriched.slug,
         changed=list(changes.keys()),
         quality=enriched.metadata_quality_score,
+        dataset_links=links_written,
     )
     return {
-        "status": "enriched" if changes else "noop",
+        "status": "enriched" if changes or links_written else "noop",
         "model_id": model_id,
         "slug": enriched.slug,
         "changed_fields": list(changes.keys()),
         "metadata_quality_score": enriched.metadata_quality_score,
+        "dataset_links": links_written,
     }
+
+
+# --------------------------------------------------------------------------
+# Standalone link-only tasks
+#
+# ``enrich.link_model_datasets`` runs the linker against one model row
+# without touching the rest of the in-row enrichment chain. The Monday
+# batch ``enrich.relink_all_models`` walks every model so newly-indexed
+# datasets get a chance to attach to older model rows the next time
+# round.
+# --------------------------------------------------------------------------
+
+
+@app.task(name="enrich.link_model_datasets")  # type: ignore[untyped-decorator]
+def link_model_datasets_task(model_id: str) -> dict[str, Any]:
+    """Run the dataset linker over one model row."""
+    return asyncio.run(_link_model_datasets_async(model_id))
+
+
+async def _link_model_datasets_async(model_id: str) -> dict[str, Any]:
+    async with task_lifecycle():
+        return await _link_model_datasets_inner(model_id)
+
+
+async def _link_model_datasets_inner(model_id: str) -> dict[str, Any]:
+    from datacrawlr.enrichment.dataset_linker import ModelDatasetLinker
+
+    sm = get_sessionmaker()
+    async with sm() as session:
+        row = await session.get(ModelRow, uuid.UUID(model_id))
+        if row is None:
+            return {"status": "missing", "model_id": model_id}
+        model = Model.model_validate(row, from_attributes=True)
+        written = await ModelDatasetLinker().link(
+            model, session, model_row_id=row.id
+        )
+        if written:
+            await session.commit()
+        else:
+            await session.rollback()
+    log.info(
+        "link_model_datasets_done",
+        model_id=model_id,
+        slug=row.slug,
+        links_written=written,
+    )
+    return {
+        "status": "ok",
+        "model_id": model_id,
+        "slug": row.slug,
+        "links_written": written,
+    }
+
+
+@app.task(name="enrich.relink_all_models")  # type: ignore[untyped-decorator]
+def relink_all_models_task() -> dict[str, Any]:
+    """Re-run the dataset linker over every model row."""
+    return asyncio.run(_relink_all_models_async())
+
+
+async def _relink_all_models_async() -> dict[str, Any]:
+    async with task_lifecycle():
+        return await _relink_all_models_inner()
+
+
+async def _relink_all_models_inner() -> dict[str, Any]:
+    """Pull every model id then queue per-model linker tasks.
+
+    Per-model fan-out keeps the linker's working set small and lets
+    Celery's retry policy isolate failures one row at a time.
+    """
+    from sqlalchemy import select as _select
+
+    sm = get_sessionmaker()
+    async with sm() as session:
+        stmt = _select(ModelRow.id)
+        ids = list((await session.execute(stmt)).scalars().all())
+
+    queued = 0
+    for model_id in ids:
+        link_model_datasets_task.delay(str(model_id))
+        queued += 1
+    log.info("relink_all_models_enqueued", count=queued)
+    return {"queued": queued}
 
 
 def _diff_apply_model(row: ModelRow, enriched: Model) -> dict[str, Any]:
@@ -403,4 +509,6 @@ __all__ = [
     "embed_dataset_task",
     "enrich_dataset_task",
     "enrich_model_task",
+    "link_model_datasets_task",
+    "relink_all_models_task",
 ]

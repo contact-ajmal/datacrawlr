@@ -28,6 +28,8 @@ from datacrawlr.api.schemas.admin import (
     CrawlLogResponse,
     LLMBudgetResponse,
     LLMBudgetWindow,
+    ModelDatasetLinkCreateRequest,
+    ModelDatasetLinkResponse,
     OpenSearchStats,
     SystemInfoResponse,
     SystemMetricsResponse,
@@ -53,6 +55,8 @@ from datacrawlr.models.orm import (
     CrawlLogRow,
     DatasetRelationshipRow,
     DatasetRow,
+    ModelDatasetLink,
+    ModelRow,
     SourceRow,
     TakedownRow,
 )
@@ -713,6 +717,189 @@ async def llm_budget_status() -> LLMBudgetResponse:
         minute_resets_at=snap.minute_resets_at,
         day_resets_at=snap.day_resets_at,
     )
+
+
+# --------------------------------------------------------------------------
+# Model ↔ dataset link management
+#
+# Operator-only inspect / curate surface for the lineage edges the
+# ``ModelDatasetLinker`` harvester writes. Useful both as a manual
+# override (operator-added links with confidence=1.0 / source="manual")
+# and as a triage view for the auto-harvested edges.
+# --------------------------------------------------------------------------
+
+
+@router.get(
+    "/model-links/{model_slug}",
+    response_model=list[ModelDatasetLinkResponse],
+    response_model_by_alias=True,
+)
+async def list_model_links(
+    model_slug: str,
+    session: AsyncSession = Depends(get_session),
+) -> list[ModelDatasetLinkResponse]:
+    """List every dataset link attached to one model.
+
+    Returns ``[]`` (not 404) when the slug is unknown — the operator
+    UI uses this to render an empty table for newly-indexed models
+    without retrying.
+    """
+    model = await _model_by_slug(session, model_slug)
+    if model is None:
+        return []
+
+    stmt = (
+        select(ModelDatasetLink, DatasetRow)
+        .join(DatasetRow, DatasetRow.id == ModelDatasetLink.dataset_id)
+        .where(ModelDatasetLink.model_id == model.id)
+        .order_by(ModelDatasetLink.confidence.desc())
+    )
+    rows = (await session.execute(stmt)).all()
+    return [
+        ModelDatasetLinkResponse(
+            id=str(link.id),
+            model_id=str(link.model_id),
+            model_slug=model.slug,
+            dataset_id=str(dataset.id),
+            dataset_slug=dataset.slug,
+            dataset_name=dataset.name,
+            relation_kind=(
+                link.relation_kind.value
+                if hasattr(link.relation_kind, "value")
+                else str(link.relation_kind)
+            ),
+            confidence=float(link.confidence or 0.0),
+            source=link.source,
+            discovered_at=link.discovered_at,
+        )
+        for link, dataset in rows
+    ]
+
+
+@router.post(
+    "/model-links",
+    response_model=ModelDatasetLinkResponse,
+    response_model_by_alias=True,
+    status_code=201,
+)
+async def create_model_link(
+    body: ModelDatasetLinkCreateRequest,
+    session: AsyncSession = Depends(get_session),
+) -> ModelDatasetLinkResponse:
+    """Manually attach a dataset to a model.
+
+    Idempotent on ``(model_id, dataset_id, relation_kind)`` — a
+    repeat call with the same triple updates the confidence /
+    source on the existing row rather than creating a duplicate.
+    """
+    from datacrawlr.models.enums import ModelRelationKind
+
+    try:
+        relation = ModelRelationKind(body.relation_kind)
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=422,
+            detail=(
+                f"unknown relation_kind {body.relation_kind!r}; "
+                "expected one of trained-on / finetuned-on / "
+                "evaluated-on / distilled-from"
+            ),
+        ) from exc
+
+    model = await _model_by_slug(session, body.model_slug)
+    if model is None:
+        raise HTTPException(
+            status_code=404,
+            detail=f"no model with slug {body.model_slug!r}",
+        )
+
+    dataset_stmt = (
+        select(DatasetRow).where(DatasetRow.slug == body.dataset_slug).limit(1)
+    )
+    dataset = (await session.execute(dataset_stmt)).scalar_one_or_none()
+    if dataset is None:
+        raise HTTPException(
+            status_code=404,
+            detail=f"no dataset with slug {body.dataset_slug!r}",
+        )
+
+    confidence = max(0.0, min(1.0, float(body.confidence)))
+    existing_stmt = (
+        select(ModelDatasetLink)
+        .where(ModelDatasetLink.model_id == model.id)
+        .where(ModelDatasetLink.dataset_id == dataset.id)
+        .where(ModelDatasetLink.relation_kind == relation)
+        .limit(1)
+    )
+    existing = (await session.execute(existing_stmt)).scalar_one_or_none()
+    if existing is not None:
+        existing.confidence = confidence
+        existing.source = body.source or existing.source
+        link = existing
+    else:
+        link = ModelDatasetLink(
+            model_id=model.id,
+            dataset_id=dataset.id,
+            relation_kind=relation,
+            confidence=confidence,
+            source=body.source or "manual",
+        )
+        session.add(link)
+    await session.commit()
+    await session.refresh(link)
+
+    return ModelDatasetLinkResponse(
+        id=str(link.id),
+        model_id=str(model.id),
+        model_slug=model.slug,
+        dataset_id=str(dataset.id),
+        dataset_slug=dataset.slug,
+        dataset_name=dataset.name,
+        relation_kind=relation.value,
+        confidence=float(link.confidence or 0.0),
+        source=link.source,
+        discovered_at=link.discovered_at,
+    )
+
+
+@router.delete(
+    "/model-links/{link_id}",
+    response_model=TaskAckResponse,
+    response_model_by_alias=True,
+)
+async def delete_model_link(
+    link_id: str,
+    session: AsyncSession = Depends(get_session),
+) -> TaskAckResponse:
+    """Drop one link row by its UUID."""
+    import uuid as _uuid
+
+    try:
+        link_uuid = _uuid.UUID(link_id)
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=422,
+            detail=f"link_id is not a UUID: {link_id!r}",
+        ) from exc
+
+    link = await session.get(ModelDatasetLink, link_uuid)
+    if link is None:
+        raise HTTPException(
+            status_code=404, detail=f"link {link_id!r} not found"
+        )
+    await session.delete(link)
+    await session.commit()
+    return TaskAckResponse(
+        task="admin.delete_model_link",
+        target=link_id,
+    )
+
+
+async def _model_by_slug(
+    session: AsyncSession, slug: str
+) -> ModelRow | None:
+    stmt = select(ModelRow).where(ModelRow.slug == slug).limit(1)
+    return (await session.execute(stmt)).scalar_one_or_none()
 
 
 @router.get("/dashboard", include_in_schema=False)

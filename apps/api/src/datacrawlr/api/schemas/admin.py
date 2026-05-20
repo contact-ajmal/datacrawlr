@@ -157,6 +157,45 @@ class SystemMetricsResponse(BaseModel):
     llm_tokens_total: dict[str, int] = Field(default_factory=dict)
 
 
+class ModelDatasetLinkResponse(BaseModel):
+    """One link surfaced by the model ↔ dataset link admin endpoint.
+
+    Carries both ends of the join (slug + name) so the operator UI
+    can render the row without a second lookup.
+    """
+
+    model_config = _camel_config()
+
+    id: str
+    model_id: str
+    model_slug: str
+    dataset_id: str
+    dataset_slug: str
+    dataset_name: str
+    relation_kind: str
+    confidence: float
+    source: str
+    discovered_at: datetime
+
+
+class ModelDatasetLinkCreateRequest(BaseModel):
+    """Inbound payload for ``POST /admin/model-links``.
+
+    Slugs rather than UUIDs so an operator can hand-craft these from
+    the dashboard without dereferencing ids first. ``relation_kind``
+    is one of ``trained-on`` / ``finetuned-on`` / ``evaluated-on`` /
+    ``distilled-from``.
+    """
+
+    model_config = _camel_config()
+
+    model_slug: str
+    dataset_slug: str
+    relation_kind: str
+    confidence: float = 1.0
+    source: str = "manual"
+
+
 class LLMBudgetWindow(BaseModel):
     """One row of the budget table — minute or day."""
 
@@ -192,6 +231,8 @@ __all__ = [
     "CrawlLogResponse",
     "LLMBudgetResponse",
     "LLMBudgetWindow",
+    "ModelDatasetLinkCreateRequest",
+    "ModelDatasetLinkResponse",
     "OpenSearchStats",
     "SystemInfoResponse",
     "SystemMetricsResponse",

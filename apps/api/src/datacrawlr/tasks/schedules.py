@@ -52,6 +52,16 @@ def apply_schedule() -> None:
                 "schedule": crontab(hour=3, minute=0),
                 "options": {"expires": 3_600},
             },
+            # M1.7: weekly model ↔ dataset relink. Mondays 04:00 UTC.
+            # Newly-indexed datasets may match models the linker
+            # couldn't resolve on the original enrichment pass; this
+            # batch closes that loop without anyone having to
+            # manually re-run anything.
+            "relink-all-models": {
+                "task": "enrich.relink_all_models",
+                "schedule": crontab(day_of_week=1, hour=4, minute=0),
+                "options": {"expires": 14_400},
+            },
         }
     )
 
