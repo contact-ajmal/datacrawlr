@@ -12,6 +12,7 @@ from datacrawlr.connectors import (  # noqa: F401
     figshare,
     github,
     huggingface,
+    huggingface_models,
     kaggle,
     openml,
     schema_org,
@@ -22,13 +23,18 @@ from datacrawlr.connectors.base import (
     ConnectorContext,
     ConnectorResult,
     RawDataset,
+    RawModel,
 )
 from datacrawlr.connectors.registry import (
     ConnectorRegistrationError,
     get_connector,
+    get_model_connector,
     list_connectors,
+    list_model_connectors,
     register,
+    register_model_connector,
     unregister,
+    unregister_model_connector,
 )
 
 __all__ = [
@@ -37,8 +43,13 @@ __all__ = [
     "ConnectorRegistrationError",
     "ConnectorResult",
     "RawDataset",
+    "RawModel",
     "get_connector",
+    "get_model_connector",
     "list_connectors",
+    "list_model_connectors",
     "register",
+    "register_model_connector",
     "unregister",
+    "unregister_model_connector",
 ]

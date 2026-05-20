@@ -13,10 +13,17 @@ from datacrawlr.normalization.adapters import (  # noqa: F401
     figshare,
     github,
     huggingface,
+    huggingface_models,
     kaggle,
     openml,
     schema_org,
     zenodo,
+)
+from datacrawlr.normalization.adapters._model_registry import (
+    ModelAdapterFn,
+    dispatch_model,
+    list_model_adapters,
+    register_model_adapter,
 )
 from datacrawlr.normalization.adapters._registry import (
     AdapterFn,
@@ -27,7 +34,11 @@ from datacrawlr.normalization.adapters._registry import (
 
 __all__ = [
     "AdapterFn",
+    "ModelAdapterFn",
     "dispatch",
+    "dispatch_model",
     "list_adapters",
+    "list_model_adapters",
     "register_adapter",
+    "register_model_adapter",
 ]

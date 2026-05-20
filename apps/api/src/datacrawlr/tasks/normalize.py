@@ -1,13 +1,15 @@
-"""Normalize a raw connector payload and persist the canonical Dataset.
+"""Normalize raw connector payloads into canonical Dataset / Model rows.
 
-Now driven by :class:`~datacrawlr.normalization.pipeline.NormalizationPipeline`
-so validation issues + quality scores are computed every pass. On success
-we upsert the canonical row, enqueue indexing and enrichment, and return
-a summary keyed by status.
+Two Celery surfaces:
 
-If no adapter is registered yet (Phase 1-3 sources, or anything we
-haven't taught the system about), we log + skip rather than fail the
-upstream crawl.
+    * ``normalize.dataset`` — historic path, drives the dataset
+      pipeline + enqueues index/enrich.
+    * ``normalize.model``   — model lane sibling: dispatches the model
+      adapter, upserts via :class:`ModelRepository`. Indexing /
+      enrichment for models lands in later phases; this task stays
+      narrow until then.
+
+Both delegate to small async helpers that are testable without Celery.
 """
 
 from __future__ import annotations
@@ -15,9 +17,11 @@ from __future__ import annotations
 import asyncio
 from typing import Any
 
-from datacrawlr.connectors.base import RawDataset
+from datacrawlr.connectors.base import RawDataset, RawModel
 from datacrawlr.db.repositories.dataset import DatasetRepository
+from datacrawlr.db.repositories.model import ModelRepository
 from datacrawlr.db.session import get_sessionmaker
+from datacrawlr.normalization.model_pipeline import ModelNormalizationPipeline
 from datacrawlr.normalization.pipeline import NormalizationPipeline
 from datacrawlr.normalization.relationships import RelationshipResolver
 from datacrawlr.tasks._lifecycle import task_lifecycle
@@ -140,4 +144,90 @@ async def _normalize_inner(
     }
 
 
-__all__ = ["normalize_dataset_task"]
+# --------------------------------------------------------------------------
+# Model lane
+# --------------------------------------------------------------------------
+
+
+@app.task(name="normalize.model")  # type: ignore[untyped-decorator]
+def normalize_model_task(
+    raw_payload: dict[str, Any], source_platform: str
+) -> dict[str, Any]:
+    return asyncio.run(_normalize_model_async(raw_payload, source_platform))
+
+
+async def _normalize_model_async(
+    raw_payload: dict[str, Any],
+    source_platform: str,
+) -> dict[str, Any]:
+    async with task_lifecycle():
+        return await _normalize_model_inner(raw_payload, source_platform)
+
+
+async def _normalize_model_inner(
+    raw_payload: dict[str, Any],
+    source_platform: str,
+) -> dict[str, Any]:
+    raw = RawModel.model_validate(raw_payload)
+    pipeline = ModelNormalizationPipeline()
+    result = await pipeline.normalize(raw)
+
+    for issue in result.issues:
+        if issue.severity == "warning":
+            log.warning(
+                "normalize_model_issue",
+                source_platform=source_platform,
+                source_native_id=raw.source_native_id,
+                field=issue.field,
+                message=issue.message,
+            )
+
+    if not result.success or result.model is None:
+        log.warning(
+            "normalize_model_failed",
+            source_platform=source_platform,
+            source_native_id=raw.source_native_id,
+            errors=[i.model_dump() for i in result.issues if i.severity == "error"],
+        )
+        from datacrawlr.observability.metrics import normalization_errors_total
+
+        first_err = next(
+            (i.field for i in result.issues if i.severity == "error"),
+            "unknown",
+        )
+        normalization_errors_total.labels(
+            source=source_platform, error_kind=first_err or "unknown"
+        ).inc()
+        return {
+            "status": "skipped",
+            "source_native_id": raw.source_native_id,
+            "source_platform": source_platform,
+            "issues": [i.model_dump() for i in result.issues],
+        }
+
+    canonical = result.model
+    sm = get_sessionmaker()
+    repo = ModelRepository()
+    async with sm() as session:
+        row, was_created = await repo.upsert_by_source(session, canonical)
+        await session.commit()
+        model_id = row.id
+
+    log.info(
+        "normalize_model_done",
+        source_platform=source_platform,
+        source_native_id=raw.source_native_id,
+        slug=canonical.slug,
+        model_id=str(model_id),
+        was_created=was_created,
+    )
+    return {
+        "status": "created" if was_created else "updated",
+        "slug": canonical.slug,
+        "model_id": str(model_id),
+        "source_native_id": raw.source_native_id,
+        "source_platform": source_platform,
+    }
+
+
+__all__ = ["normalize_dataset_task", "normalize_model_task"]

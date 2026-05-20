@@ -20,7 +20,7 @@ from typing import Any, ClassVar
 from pydantic import BaseModel, ConfigDict, HttpUrl
 
 from datacrawlr.compliance.rate_limit import RateLimiter
-from datacrawlr.models.enums import SourcePlatform
+from datacrawlr.models.enums import ModelSourcePlatform, SourceKind, SourcePlatform
 from datacrawlr.utils.http import HttpClient
 from datacrawlr.utils.logger import get_logger
 
@@ -43,6 +43,22 @@ class RawDataset(BaseModel):
     source_url: HttpUrl
 
 
+class RawModel(BaseModel):
+    """A pre-normalization model payload, exactly as the source returned it.
+
+    Parallels :class:`RawDataset` for the Model index lane; lives on the
+    same module so connectors can return either shape without an extra
+    import boundary.
+    """
+
+    model_config = ConfigDict(extra="ignore")
+
+    source_native_id: str
+    source_platform: ModelSourcePlatform
+    payload: dict[str, Any]
+    source_url: HttpUrl
+
+
 class ConnectorContext(BaseModel):
     """State passed into a connector run.
 
@@ -60,11 +76,17 @@ class ConnectorContext(BaseModel):
 
 
 class ConnectorResult(BaseModel):
-    """One batch of fetched datasets plus paging state."""
+    """One batch of fetched items plus paging state.
+
+    Dataset connectors populate ``datasets``; model connectors populate
+    ``models``. The two lists are independent so a single result object
+    can carry either kind without a discriminator at the call site.
+    """
 
     model_config = ConfigDict(extra="ignore")
 
     datasets: list[RawDataset] = []
+    models: list[RawModel] = []
     next_cursor: str | None = None
     has_more: bool = False
     errors: list[str] = []
@@ -76,11 +98,27 @@ class ConnectorResult(BaseModel):
 
 
 class BaseConnector(ABC):
-    """Abstract contract for every Datacrawlr source connector."""
+    """Abstract contract for every Datacrawlr source connector.
+
+    ``kind`` chooses which registry the connector lands in:
+
+        * ``"datasets"`` (default) — registers in the dataset connector
+          registry; ``source_platform`` should be a :class:`SourcePlatform`.
+        * ``"models"`` — registers in the model connector registry;
+          ``source_platform`` should be a :class:`ModelSourcePlatform`.
+        * ``"benchmarks"`` — registers in the benchmark connector
+          registry (used by the leaderboard ingester).
+
+    This keeps the dataset code path utterly untouched: the model lane
+    only sees the model registry, the dataset lane only the dataset
+    registry, and the two never collide on the shared ``"huggingface"``
+    string value.
+    """
 
     # Class-level metadata; must be declared on every concrete subclass.
-    source_platform: ClassVar[SourcePlatform]
+    source_platform: ClassVar[SourcePlatform | ModelSourcePlatform]
     source_name: ClassVar[str]
+    kind: ClassVar[str] = SourceKind.DATASETS.value
     requires_auth: ClassVar[bool] = False
     default_rate_limit_rps: ClassVar[float] = 2.0
 
@@ -147,7 +185,16 @@ class BaseConnector(ABC):
             return
         if not hasattr(cls, "source_platform"):
             return
-        # Lazy import to dodge the registry → base circular dep.
-        from datacrawlr.connectors.registry import register
+        # Lazy import to dodge the registry → base circular dep. Pick
+        # the registry that matches the connector's declared ``kind`` —
+        # the dataset and model registries are separate so the shared
+        # "huggingface" string doesn't collide.
+        kind = getattr(cls, "kind", SourceKind.DATASETS.value)
+        if kind == SourceKind.MODELS.value:
+            from datacrawlr.connectors.registry import register_model_connector
 
-        register(cls)
+            register_model_connector(cls)
+        else:
+            from datacrawlr.connectors.registry import register
+
+            register(cls)

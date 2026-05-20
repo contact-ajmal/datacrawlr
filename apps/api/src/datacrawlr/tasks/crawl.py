@@ -33,14 +33,15 @@ from datacrawlr.connectors.base import ConnectorContext
 from datacrawlr.connectors.registry import (
     ConnectorRegistrationError,
     get_connector,
+    get_model_connector,
 )
 from datacrawlr.db.repositories.source import SourceRepository
 from datacrawlr.db.session import get_sessionmaker
-from datacrawlr.models.enums import SourcePlatform
+from datacrawlr.models.enums import ModelSourcePlatform, SourceKind, SourcePlatform
 from datacrawlr.models.orm import CrawlLogRow, SourceRow
 from datacrawlr.tasks._lifecycle import task_lifecycle
 from datacrawlr.tasks.celery_app import app
-from datacrawlr.tasks.normalize import normalize_dataset_task
+from datacrawlr.tasks.normalize import normalize_dataset_task, normalize_model_task
 from datacrawlr.utils.http import HttpClient
 from datacrawlr.utils.logger import get_logger
 
@@ -117,10 +118,23 @@ async def _run_source_crawl_inner(
         source = await session.get(SourceRow, source_id)
         if source is None:
             raise ValueError(f"source {source_id} not found")
+
+        # Pick the registry that matches the source's kind — datasets
+        # and models share the "huggingface" platform string but each
+        # has its own connector class registered under its own enum.
+        kind = source.kind or SourceKind.DATASETS.value
         try:
-            connector_cls = get_connector(source.platform)
+            if kind == SourceKind.MODELS.value:
+                connector_cls = get_model_connector(
+                    ModelSourcePlatform(_platform_value(source.platform))
+                )
+            else:
+                connector_cls = get_connector(source.platform)
         except ConnectorRegistrationError as exc:
-            raise ValueError(f"no connector registered for platform {source.platform!r}") from exc
+            raise ValueError(
+                f"no connector registered for platform {source.platform!r} "
+                f"(kind={kind})"
+            ) from exc
 
         crawl_log = await sources.mark_run_started(session, source.id)
         await session.commit()
@@ -181,9 +195,19 @@ async def _run_source_crawl_inner(
                     duration_ms=duration_ms,
                 )
 
+                # Datasets and models are reported on separate fields of
+                # ConnectorResult; a single result might carry one or
+                # the other (never both for a given connector). We fan
+                # both out to keep crawl.py agnostic to lane.
                 for raw in result.datasets:
                     normalize_dataset_task.delay(
                         raw.model_dump(mode="json"),
+                        _platform_value(platform),
+                    )
+                    stats["datasets_seen"] += 1
+                for raw_model in result.models:
+                    normalize_model_task.delay(
+                        raw_model.model_dump(mode="json"),
                         _platform_value(platform),
                     )
                     stats["datasets_seen"] += 1
