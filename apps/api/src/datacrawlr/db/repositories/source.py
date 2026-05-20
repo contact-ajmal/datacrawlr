@@ -24,7 +24,11 @@ class SourceRepository(AsyncRepository[SourceRow]):
         return await self.get_by(session, "name", name)
 
     async def list_due_for_refresh(
-        self, session: AsyncSession, now: datetime | None = None
+        self,
+        session: AsyncSession,
+        now: datetime | None = None,
+        *,
+        kind: str | None = None,
     ) -> list[SourceRow]:
         """Sources whose refresh cadence has elapsed (or that have never run).
 
@@ -36,20 +40,26 @@ class SourceRepository(AsyncRepository[SourceRow]):
         sources stay schedulable (their UI flag is the only difference
         from ``active`` — the health evaluator promotes them back to
         ``active`` once the recovery TTL elapses).
+
+        When ``kind`` is set, only sources of that kind ("datasets",
+        "models", or "benchmarks") are returned. ``None`` means all
+        kinds — keeps the historic call sites untouched.
         """
         cutoff_now = now or _utcnow()
-        stmt = text(
-            """
+        sql = """
             SELECT * FROM sources
             WHERE status IN ('active', 'degraded')
               AND (
                 last_run_at IS NULL
                 OR last_run_at + (refresh_cadence_seconds * interval '1 second') < :now
               )
-            ORDER BY last_run_at NULLS FIRST, name ASC
-            """
-        ).bindparams(now=cutoff_now)
-        result = await session.execute(stmt)
+        """
+        params: dict[str, Any] = {"now": cutoff_now}
+        if kind is not None:
+            sql += " AND kind = :kind"
+            params["kind"] = kind
+        sql += "\n            ORDER BY last_run_at NULLS FIRST, name ASC"
+        result = await session.execute(text(sql).bindparams(**params))
         return [SourceRow(**row._mapping) for row in result.all()]
 
     async def mark_run_started(self, session: AsyncSession, source_id: uuid.UUID) -> CrawlLogRow:

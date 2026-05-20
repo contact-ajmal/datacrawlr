@@ -39,10 +39,15 @@ from sqlalchemy.orm import Mapped, mapped_column
 from datacrawlr.db.base import Base, TimestampMixin, UUIDPrimaryKeyMixin
 from datacrawlr.models.enums import (
     AccessType,
+    BenchmarkName,
+    BenchmarkSource,
     EdgeKind,
     LicenseType,
     MLTask,
     Modality,
+    ModelAccessType,
+    ModelRelationKind,
+    ModelSourcePlatform,
     SourcePlatform,
 )
 
@@ -68,6 +73,36 @@ _source_platform_enum = SAEnum(
     SourcePlatform, name="source_platform", values_callable=lambda e: [m.value for m in e]
 )
 _edge_kind_enum = SAEnum(EdgeKind, name="edge_kind", values_callable=lambda e: [m.value for m in e])
+
+# Model-side enums. ``model_source_platform`` is a *separate* type from
+# ``source_platform`` even though several values overlap — the model
+# index and the dataset index evolve independently, and Postgres-level
+# coupling would force lockstep migrations forever.
+_model_source_platform_enum = SAEnum(
+    ModelSourcePlatform,
+    name="model_source_platform",
+    values_callable=lambda e: [m.value for m in e],
+)
+_model_access_type_enum = SAEnum(
+    ModelAccessType,
+    name="model_access_type",
+    values_callable=lambda e: [m.value for m in e],
+)
+_benchmark_name_enum = SAEnum(
+    BenchmarkName,
+    name="benchmark_name",
+    values_callable=lambda e: [m.value for m in e],
+)
+_benchmark_source_enum = SAEnum(
+    BenchmarkSource,
+    name="benchmark_source",
+    values_callable=lambda e: [m.value for m in e],
+)
+_model_relation_kind_enum = SAEnum(
+    ModelRelationKind,
+    name="model_relation_kind",
+    values_callable=lambda e: [m.value for m in e],
+)
 
 
 class DatasetRow(UUIDPrimaryKeyMixin, Base):
@@ -274,8 +309,22 @@ class SourceRow(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     config: Mapped[dict[str, Any]] = mapped_column(
         JSONB, nullable=False, default=dict, server_default="{}"
     )
+    # What the source feeds — 'datasets' (historic default), 'models'
+    # (HF/OpenRouter model registries), or 'benchmarks' (leaderboards
+    # we only consume scores from). Stored as a plain string rather
+    # than a Postgres enum so adding a new kind later doesn't require
+    # an ALTER TYPE migration.
+    kind: Mapped[str] = mapped_column(
+        String(32),
+        nullable=False,
+        default="datasets",
+        server_default="datasets",
+    )
 
-    __table_args__ = (Index("ix_sources_platform", "platform"),)
+    __table_args__ = (
+        Index("ix_sources_platform", "platform"),
+        Index("ix_sources_kind", "kind"),
+    )
 
 
 class CrawlLogRow(UUIDPrimaryKeyMixin, TimestampMixin, Base):
@@ -509,8 +558,246 @@ class TakedownRow(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     )
 
 
+class ModelRow(UUIDPrimaryKeyMixin, Base):
+    """One row per canonical model. Mirrors ``models.model_card.Model``.
+
+    Layout intentionally parallels :class:`DatasetRow` — the enrichment
+    pipeline, OpenSearch indexer and per-source diff repository can
+    register this table with the same code path that handles datasets,
+    one extra line each. Where the model schema diverges from the
+    dataset schema (pricing, parameters, context_window, benchmark
+    aggregates) the columns sit in their own block at the bottom.
+    """
+
+    __tablename__ = "models"
+
+    # --- Identity ----------------------------------------------------------
+    slug: Mapped[str] = mapped_column(String(255), nullable=False, unique=True)
+    name: Mapped[str] = mapped_column(String(512), nullable=False)
+    description: Mapped[str] = mapped_column(Text, nullable=False)
+    long_description: Mapped[str | None] = mapped_column(Text, nullable=True)
+
+    # --- Source attribution ------------------------------------------------
+    source_platform: Mapped[ModelSourcePlatform] = mapped_column(
+        _model_source_platform_enum, nullable=False
+    )
+    source_url: Mapped[str] = mapped_column(Text, nullable=False)
+    source_native_id: Mapped[str] = mapped_column(String(512), nullable=False)
+    model_card_url: Mapped[str | None] = mapped_column(Text, nullable=True)
+
+    # --- Licensing & access ------------------------------------------------
+    license: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    license_type: Mapped[LicenseType | None] = mapped_column(_license_type_enum, nullable=True)
+    license_intelligence: Mapped[dict[str, Any] | None] = mapped_column(JSONB, nullable=True)
+    access_type: Mapped[AccessType] = mapped_column(
+        _access_type_enum, nullable=False, server_default=AccessType.PUBLIC.value
+    )
+    model_access: Mapped[ModelAccessType] = mapped_column(
+        _model_access_type_enum, nullable=False
+    )
+
+    # --- Provenance + authorship -----------------------------------------
+    creators: Mapped[list[dict[str, Any]]] = mapped_column(
+        JSONB, nullable=False, default=list, server_default="[]"
+    )
+    organization: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    citation: Mapped[str | None] = mapped_column(Text, nullable=True)
+    doi: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    paper_url: Mapped[str | None] = mapped_column(Text, nullable=True)
+
+    # --- Classification --------------------------------------------------
+    tags: Mapped[list[str]] = mapped_column(
+        ARRAY(String), nullable=False, default=list, server_default="{}"
+    )
+    model_type: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    model_family: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    modalities_input: Mapped[list[str]] = mapped_column(
+        ARRAY(String), nullable=False, default=list, server_default="{}"
+    )
+    modalities_output: Mapped[list[str]] = mapped_column(
+        ARRAY(String), nullable=False, default=list, server_default="{}"
+    )
+    languages: Mapped[list[str]] = mapped_column(
+        ARRAY(String), nullable=False, default=list, server_default="{}"
+    )
+
+    # --- Architecture ----------------------------------------------------
+    parameters: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    active_parameters: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    context_window: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    max_output_tokens: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    architecture: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    quantizations: Mapped[list[str]] = mapped_column(
+        ARRAY(String), nullable=False, default=list, server_default="{}"
+    )
+
+    # --- Lineage ---------------------------------------------------------
+    base_model_slug: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    # Stored as JSONB rather than ARRAY so the slug list can grow ordered
+    # without ARRAY rewrites; rarely > 10 entries per model.
+    trained_on_dataset_slugs: Mapped[list[str]] = mapped_column(
+        JSONB, nullable=False, default=list, server_default="[]"
+    )
+    finetuned_on_dataset_slugs: Mapped[list[str]] = mapped_column(
+        JSONB, nullable=False, default=list, server_default="[]"
+    )
+
+    # --- Commercial pricing ----------------------------------------------
+    pricing: Mapped[dict[str, Any] | None] = mapped_column(JSONB, nullable=True)
+
+    # --- Performance -----------------------------------------------------
+    # Per-benchmark detail lives in :class:`BenchmarkScoreRow`; the two
+    # columns below are the precomputed aggregates the trending /
+    # leaderboard surfaces read at scrape time.
+    composite_score: Mapped[float | None] = mapped_column(Float, nullable=True)
+    arena_elo: Mapped[int | None] = mapped_column(Integer, nullable=True)
+
+    # --- Temporal --------------------------------------------------------
+    released_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    updated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    indexed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    last_seen_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+
+    # --- Versioning ------------------------------------------------------
+    version: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    deprecated: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default="false"
+    )
+    deprecation_notice: Mapped[str | None] = mapped_column(Text, nullable=True)
+
+    # --- Quality & enrichment (computed) ---------------------------------
+    metadata_quality_score: Mapped[float] = mapped_column(
+        Float, nullable=False, default=0.0, server_default="0"
+    )
+    popularity_score: Mapped[float] = mapped_column(
+        Float, nullable=False, default=0.0, server_default="0"
+    )
+    freshness_score: Mapped[float] = mapped_column(
+        Float, nullable=False, default=0.0, server_default="0"
+    )
+    downloads_count: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    likes_count: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    embedding: Mapped[list[float] | None] = mapped_column(Vector(EMBEDDING_DIM), nullable=True)
+    embedding_model_version: Mapped[str | None] = mapped_column(String(255), nullable=True)
+
+    # --- AI enrichment (computed) ----------------------------------------
+    ai_summary: Mapped[str | None] = mapped_column(Text, nullable=True)
+    ai_insights: Mapped[list[str] | None] = mapped_column(JSONB, nullable=True)
+    warnings: Mapped[list[dict[str, Any]]] = mapped_column(
+        JSONB, nullable=False, default=list, server_default="[]"
+    )
+
+    __table_args__ = (
+        UniqueConstraint(
+            "source_platform", "source_native_id", name="uq_model_source_native"
+        ),
+        Index("ix_models_source_platform", "source_platform"),
+        Index("ix_models_parameters_desc", "parameters"),
+        Index("ix_models_composite_score_desc", "composite_score"),
+        Index("ix_models_popularity_score_desc", "popularity_score"),
+        Index("ix_models_released_at_desc", "released_at"),
+        Index("ix_models_model_family", "model_family"),
+        # Tags need GIN for the @> contains-any operator the search
+        # facets use; create_index in the migration uses postgresql_using="gin".
+    )
+
+    @property
+    def model_id(self) -> str:
+        """String form of the row's UUID id; matches the Pydantic field."""
+        return str(self.id)
+
+
+class BenchmarkScoreRow(UUIDPrimaryKeyMixin, Base):
+    """One reported score for one ``(model, benchmark, source)`` triple.
+
+    Multiple sources can report scores for the same model+benchmark;
+    the UNIQUE constraint keys on the triple so each report is
+    independently addressable. Score aggregation (the model's
+    composite leaderboard rank) is computed during enrichment and
+    stored on :attr:`ModelRow.composite_score`.
+    """
+
+    __tablename__ = "benchmark_scores"
+
+    model_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("models.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    benchmark: Mapped[BenchmarkName] = mapped_column(_benchmark_name_enum, nullable=False)
+    score: Mapped[float] = mapped_column(Float, nullable=False)
+    # 'percent' | 'pass-at-1' | 'elo' | 'raw' — see BenchmarkScore docs.
+    score_format: Mapped[str] = mapped_column(
+        String(32), nullable=False, default="percent", server_default="percent"
+    )
+    rank: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    measured_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    source: Mapped[BenchmarkSource] = mapped_column(_benchmark_source_enum, nullable=False)
+    notes: Mapped[str | None] = mapped_column(Text, nullable=True)
+
+    __table_args__ = (
+        UniqueConstraint(
+            "model_id", "benchmark", "source", name="uq_benchmark_score_model_bench_source"
+        ),
+        Index("ix_benchmark_scores_model_id", "model_id"),
+        # Leaderboard read path: WHERE benchmark = ? ORDER BY score DESC.
+        Index("ix_benchmark_scores_bench_score", "benchmark", "score"),
+    )
+
+
+class ModelDatasetLink(UUIDPrimaryKeyMixin, Base):
+    """One row per (model, dataset, relation_kind) triple.
+
+    Lineage edges between the model index and the dataset index.
+    Bi-directional joins live here rather than on either side's row so
+    we can add new relation kinds (``rl-trained-on``, ``preference-trained-on``)
+    without schema migrations on the two large tables.
+
+    ``confidence`` is a 0-1 scalar reflecting how strongly we trust the
+    link's origin: ``1.0`` for an explicit dataset-id reference in a
+    paper or HF README, ``0.5`` for a heuristic name match, ``0.2``
+    for a tag-overlap inference.
+    """
+
+    __tablename__ = "model_dataset_links"
+
+    model_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("models.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    dataset_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("datasets.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    relation_kind: Mapped[ModelRelationKind] = mapped_column(
+        _model_relation_kind_enum, nullable=False
+    )
+    confidence: Mapped[float] = mapped_column(
+        Float, nullable=False, default=1.0, server_default="1"
+    )
+    # How we discovered the link — "vendor-card", "hf-readme", "paper-doi",
+    # "tag-overlap", etc. Free-form so future inference paths add
+    # themselves without an ALTER TYPE.
+    source: Mapped[str] = mapped_column(String(64), nullable=False)
+    discovered_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+
+    __table_args__ = (
+        UniqueConstraint(
+            "model_id", "dataset_id", "relation_kind", name="uq_model_dataset_link"
+        ),
+        Index("ix_model_dataset_links_model_id", "model_id"),
+        Index("ix_model_dataset_links_dataset_id", "dataset_id"),
+    )
+
+
 __all__ = [
     "EMBEDDING_DIM",
+    "BenchmarkScoreRow",
     "CollectionDatasetRow",
     "CollectionRow",
     "CrawlLogRow",
@@ -518,6 +805,8 @@ __all__ = [
     "DatasetRelationshipRow",
     "DatasetRow",
     "DatasetSourceLink",
+    "ModelDatasetLink",
+    "ModelRow",
     "SourceRow",
     "TakedownRow",
 ]
