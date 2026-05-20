@@ -37,6 +37,7 @@ from datacrawlr.models.orm import (
     DatasetRow,
     ModelDatasetLink,
     ModelRow,
+    ModelSourceLink,
 )
 
 
@@ -81,7 +82,9 @@ _MODEL_INPUT_FIELDS: tuple[str, ...] = (
     "base_model_slug",
     "trained_on_dataset_slugs",
     "finetuned_on_dataset_slugs",
+    "huggingface_repo",
     "pricing",
+    "free_tier_available",
     "composite_score",
     "arena_elo",
     "released_at",
@@ -126,6 +129,7 @@ _MODEL_NULLABLE_PRESERVE: frozenset[str] = frozenset(
         "max_output_tokens",
         "architecture",
         "base_model_slug",
+        "huggingface_repo",
         "pricing",
         "composite_score",
         "arena_elo",
@@ -172,40 +176,95 @@ class ModelRepository(AsyncRepository[ModelRow]):
         self,
         session: AsyncSession,
         model: Model,
+        *,
+        deduplicator: Any | None = None,
     ) -> tuple[ModelRow, bool]:
-        """Insert or update by ``(source_platform, source_native_id)``.
+        """Insert, update, or merge based on three lookup strategies.
 
-        No cross-source dedup (yet) — model identity is much cleaner
-        than dataset identity, and the dataset Deduplicator's
-        DOI/checksum/title cascade doesn't carry across. If we later
-        need to merge "Anthropic's Claude Haiku 4.5" with "OpenRouter's
-        anthropic/claude-haiku-4-5" we add it as a separate pass.
+        Resolution order, mirroring :class:`DatasetRepository`:
 
-        Returns ``(row, was_created)``.
+            1. **Source link match** — if a ``model_source_links`` row
+               exists for ``(source_platform, source_native_id)``,
+               update its canonical row in place.
+            2. **Cross-source dedup** — otherwise consult
+               :class:`ModelDeduplicator` (huggingface_repo →
+               org+name → fuzzy name + params bucket). On hit, merge
+               the incoming model into the matched canonical row and
+               append a non-primary source link.
+            3. **Fresh insert** — no match anywhere: create the row
+               plus its primary source link.
+
+        Returns ``(row, was_created)``. ``was_created`` is ``True``
+        only in case 3.
         """
-        existing_stmt = (
-            select(ModelRow)
-            .where(ModelRow.source_platform == model.source_platform)
-            .where(ModelRow.source_native_id == model.source_native_id)
+        # Lazy import to keep the dedup module optional in cold-start paths.
+        from datacrawlr.normalization.model_dedup import ModelDeduplicator
+
+        dedup = deduplicator or ModelDeduplicator()
+        new_payload = _model_to_row_payload(model)
+        now = _utcnow()
+        platform_value = (
+            model.source_platform.value
+            if hasattr(model.source_platform, "value")
+            else str(model.source_platform)
+        )
+
+        # ---- 1. Source link lookup ----------------------------------
+        link_stmt = (
+            select(ModelSourceLink)
+            .where(ModelSourceLink.source_platform == platform_value)
+            .where(ModelSourceLink.source_native_id == model.source_native_id)
             .limit(1)
         )
-        existing = (await session.execute(existing_stmt)).scalar_one_or_none()
+        link = (await session.execute(link_stmt)).scalar_one_or_none()
+        existing: ModelRow | None = None
+        if link is not None:
+            existing = await session.get(ModelRow, link.model_id)
 
-        now = _utcnow()
-        new_payload = _model_to_row_payload(model)
+        # Fall back to the row's own (platform, native_id) UNIQUE for
+        # legacy rows seeded before the source-links table existed.
+        if existing is None:
+            row_stmt = (
+                select(ModelRow)
+                .where(ModelRow.source_platform == platform_value)
+                .where(ModelRow.source_native_id == model.source_native_id)
+                .limit(1)
+            )
+            existing = (await session.execute(row_stmt)).scalar_one_or_none()
 
         if existing is not None:
             self._apply_in_place_diff(existing, new_payload)
             existing.last_seen_at = now
+            if link is not None:
+                link.source_url = str(model.source_url)
             await session.flush()
             return existing, False
 
+        # ---- 2. Cross-source dedup ----------------------------------
+        match = await dedup.find_match(session, model)
+        if match is not None:
+            merged = await dedup.merge(session, match, model)
+            merged.last_seen_at = now
+            await session.flush()
+            return merged, False
+
+        # ---- 3. Fresh insert ----------------------------------------
         row = ModelRow(
             **new_payload,
             indexed_at=new_payload.get("created_at") or model.indexed_at or now,
             last_seen_at=now,
         )
         session.add(row)
+        await session.flush()
+        session.add(
+            ModelSourceLink(
+                model_id=row.id,
+                source_platform=platform_value,
+                source_native_id=model.source_native_id,
+                source_url=str(model.source_url),
+                is_primary=True,
+            )
+        )
         await session.flush()
         return row, True
 

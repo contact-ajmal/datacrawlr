@@ -39,18 +39,30 @@ pytestmark = pytest.mark.asyncio
 
 
 def _make_model(**overrides: Any) -> Model:
+    """Synthetic Model with per-call unique identity.
+
+    The slug / source_native_id / name / organization all carry a
+    fresh random suffix so the dedup layer (huggingface_repo →
+    org+name → fuzzy+params) treats successive calls as distinct
+    models. Tests that explicitly want a collision pass the same
+    overrides into both calls.
+    """
     now = datetime.now(UTC)
+    suffix = uuid.uuid4().hex[:8]
     base: dict[str, Any] = {
         "model_id": str(uuid.uuid4()),
-        "slug": f"test-model-{uuid.uuid4().hex[:8]}",
-        "name": "Test Model",
+        "slug": f"test-model-{suffix}",
+        "name": f"Test Model {suffix}",
         "description": "Synthetic model for the repo tests.",
         "source_platform": ModelSourcePlatform.HUGGINGFACE,
-        "source_url": "https://huggingface.co/test/model",
-        "source_native_id": f"test/{uuid.uuid4().hex[:8]}",
+        "source_url": f"https://huggingface.co/test/{suffix}",
+        "source_native_id": f"test/{suffix}",
         "access_type": AccessType.PUBLIC,
         "model_access": ModelAccessType.OPEN_WEIGHTS,
-        "organization": "Test Lab",
+        # Org randomized too — otherwise the org+name fuzzy fallback
+        # collapses unrelated test rows when the random name suffixes
+        # happen to share a token.
+        "organization": f"test-lab-{suffix}",
         "model_family": "test-family",
         "parameters": 7_000_000_000,
         "context_window": 32_000,

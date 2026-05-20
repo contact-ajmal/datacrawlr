@@ -355,6 +355,13 @@ def dedup(
         "--limit",
         help="Cap on rows scanned (newest first).",
     ),
+    kind: str = typer.Option(
+        "datasets",
+        "--kind",
+        help=(
+            "Which entity index to dedup: 'datasets' (default) or 'models'."
+        ),
+    ),
 ) -> None:
     """Scan the canonical store for likely cross-source duplicates.
 
@@ -362,7 +369,17 @@ def dedup(
     canonical row plus the sources we'd merge in. Without ``--dry-run``,
     performs the merges in-place.
     """
-    asyncio.run(_dedup(dry_run=dry_run, threshold=threshold, limit=limit))
+    if kind == "models":
+        asyncio.run(
+            _dedup_models(dry_run=dry_run, threshold=threshold, limit=limit)
+        )
+    elif kind == "datasets":
+        asyncio.run(_dedup(dry_run=dry_run, threshold=threshold, limit=limit))
+    else:
+        console.print(
+            f"[red]unknown --kind {kind!r} (expected 'datasets' or 'models')[/]"
+        )
+        raise typer.Exit(code=2)
 
 
 async def _dedup(*, dry_run: bool, threshold: float, limit: int) -> None:
@@ -532,6 +549,215 @@ def _row_to_dict(row: Any) -> dict[str, Any]:
         "warnings": row.warnings,
         "derived_from": row.derived_from,
         "related_to": row.related_to,
+        "indexed_at": row.indexed_at,
+        "last_seen_at": row.last_seen_at,
+    }
+
+
+# ---------------------------------------------------------------------------
+# dedup --kind=models
+# ---------------------------------------------------------------------------
+
+
+async def _dedup_models(
+    *, dry_run: bool, threshold: float, limit: int
+) -> None:
+    """Cluster + merge model rows using the model-side dedup rules.
+
+    Cluster anchors prefer rows that already carry a
+    ``huggingface_repo`` since that's the strongest cross-source key
+    we have. Without ``--dry-run`` we fold each loser into the
+    survivor and migrate its source links.
+    """
+    from sqlalchemy import select
+
+    from datacrawlr.models.model_card import Model
+    from datacrawlr.models.orm import ModelRow, ModelSourceLink
+    from datacrawlr.normalization.dedup import (
+        normalize_title,
+        title_similarity,
+    )
+    from datacrawlr.normalization.model_dedup import (
+        FUZZY_NAME_THRESHOLD,
+        ModelDeduplicator,
+        _param_bucket_match,
+    )
+
+    sm = get_sessionmaker()
+    dedup = ModelDeduplicator()
+
+    async with sm() as session:
+        stmt = select(ModelRow).order_by(ModelRow.indexed_at.desc()).limit(limit)
+        rows = list((await session.execute(stmt)).scalars().all())
+
+    # Bucket by (huggingface_repo) when present, else (organization).
+    # Bucketing keeps the O(n²) similarity check confined to a few
+    # dozen rows per group instead of every pair in the corpus.
+    by_hf: dict[str, list[ModelRow]] = {}
+    by_org: dict[str, list[ModelRow]] = {}
+    for row in rows:
+        if row.huggingface_repo:
+            by_hf.setdefault(row.huggingface_repo, []).append(row)
+        elif row.organization:
+            by_org.setdefault(row.organization.lower(), []).append(row)
+
+    clusters: list[list[ModelRow]] = []
+
+    # 1) Exact huggingface_repo collisions are confident clusters.
+    for repo_members in by_hf.values():
+        if len(repo_members) >= 2:
+            clusters.append(
+                sorted(
+                    repo_members,
+                    key=lambda r: -(r.metadata_quality_score or 0.0),
+                )
+            )
+
+    # 2) Within each org bucket, fall back to fuzzy name + param bucket.
+    effective_threshold = max(threshold, FUZZY_NAME_THRESHOLD)
+    for members in by_org.values():
+        if len(members) < 2:
+            continue
+        seen: set[Any] = set()
+        for anchor in sorted(
+            members, key=lambda r: -(r.metadata_quality_score or 0.0)
+        ):
+            if anchor.id in seen:
+                continue
+            anchor_norm = normalize_title(anchor.name)
+            if not anchor_norm:
+                continue
+            cluster = [anchor]
+            for cand in members:
+                if cand.id == anchor.id or cand.id in seen:
+                    continue
+                if title_similarity(anchor.name, cand.name) < effective_threshold:
+                    continue
+                if not _param_bucket_match(anchor.parameters, cand.parameters):
+                    continue
+                cluster.append(cand)
+                seen.add(cand.id)
+            if len(cluster) >= 2:
+                seen.add(anchor.id)
+                clusters.append(cluster)
+
+    if not clusters:
+        console.print("[green]no model duplicate clusters detected[/]")
+        return
+
+    table = Table(
+        title=f"Model duplicate clusters ({len(clusters)})", header_style="bold"
+    )
+    table.add_column("Survivor")
+    table.add_column("Sources to merge", overflow="fold")
+    table.add_column("Quality (high→low)")
+    for cluster in clusters:
+        survivor = cluster[0]
+        losers = cluster[1:]
+        table.add_row(
+            (
+                f"{survivor.name}\n[dim]"
+                f"{survivor.source_platform}/{survivor.source_native_id}[/]"
+            ),
+            "\n".join(
+                f"• {r.source_platform}/{r.source_native_id} — {r.name}"
+                for r in losers
+            ),
+            " → ".join(
+                f"{int(r.metadata_quality_score or 0)}" for r in cluster
+            ),
+        )
+    console.print(table)
+
+    if dry_run:
+        console.print("[yellow]dry-run[/]: pass without --dry-run to merge.")
+        return
+
+    async with sm() as session:
+        merged_count = 0
+        for cluster in clusters:
+            survivor = await session.get(ModelRow, cluster[0].id)
+            if survivor is None:
+                continue
+            for loser_proxy in cluster[1:]:
+                loser = await session.get(ModelRow, loser_proxy.id)
+                if loser is None:
+                    continue
+                synthetic = Model.model_validate(_model_row_to_dict(loser))
+                await dedup.merge(session, survivor, synthetic)
+
+                # Re-target source links the loser owned onto the survivor.
+                links_stmt = select(ModelSourceLink).where(
+                    ModelSourceLink.model_id == loser.id
+                )
+                for link in (await session.execute(links_stmt)).scalars().all():
+                    link.merged_from = loser.id
+                    link.model_id = survivor.id
+                    link.is_primary = False
+                await session.flush()
+
+                await session.delete(loser)
+                merged_count += 1
+        await session.commit()
+    console.print(
+        f"[green]merged {merged_count} duplicate model row(s) into survivors[/]"
+    )
+
+
+def _model_row_to_dict(row: Any) -> dict[str, Any]:
+    """Convert a :class:`ModelRow` to a dict suitable for
+    ``Model.model_validate``."""
+    return {
+        "model_id": str(row.id),
+        "slug": row.slug,
+        "name": row.name,
+        "description": row.description,
+        "long_description": row.long_description,
+        "source_platform": row.source_platform,
+        "source_url": row.source_url,
+        "source_native_id": row.source_native_id,
+        "model_card_url": row.model_card_url,
+        "license": row.license,
+        "license_type": row.license_type,
+        "license_intelligence": row.license_intelligence,
+        "access_type": row.access_type,
+        "model_access": row.model_access,
+        "creators": row.creators,
+        "organization": row.organization,
+        "citation": row.citation,
+        "doi": row.doi,
+        "paper_url": row.paper_url,
+        "tags": row.tags,
+        "model_type": row.model_type,
+        "model_family": row.model_family,
+        "modalities_input": row.modalities_input,
+        "modalities_output": row.modalities_output,
+        "languages": row.languages,
+        "parameters": row.parameters,
+        "active_parameters": row.active_parameters,
+        "context_window": row.context_window,
+        "max_output_tokens": row.max_output_tokens,
+        "architecture": row.architecture,
+        "quantizations": row.quantizations,
+        "base_model_slug": row.base_model_slug,
+        "trained_on_dataset_slugs": row.trained_on_dataset_slugs,
+        "finetuned_on_dataset_slugs": row.finetuned_on_dataset_slugs,
+        "huggingface_repo": row.huggingface_repo,
+        "pricing": row.pricing,
+        "free_tier_available": row.free_tier_available,
+        "composite_score": row.composite_score,
+        "arena_elo": row.arena_elo,
+        "released_at": row.released_at,
+        "created_at": row.created_at,
+        "updated_at": row.updated_at,
+        "version": row.version,
+        "deprecated": row.deprecated,
+        "deprecation_notice": row.deprecation_notice,
+        "metadata_quality_score": row.metadata_quality_score,
+        "popularity_score": row.popularity_score,
+        "freshness_score": row.freshness_score,
+        "downloads_count": row.downloads_count,
+        "likes_count": row.likes_count,
         "indexed_at": row.indexed_at,
         "last_seen_at": row.last_seen_at,
     }

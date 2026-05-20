@@ -162,9 +162,19 @@ class Model(BaseModel):
     base_model_slug: str | None = None  # parent / pre-finetune model
     trained_on_dataset_slugs: list[str] = Field(default_factory=list)
     finetuned_on_dataset_slugs: list[str] = Field(default_factory=list)
+    # Canonical HuggingFace repo id (``"meta-llama/Llama-3.3-70B-Instruct"``).
+    # Lets the dedup layer collapse the same model across providers — it's
+    # the strongest cross-source key we have when an open-weights model
+    # is also exposed via an inference API.
+    huggingface_repo: str | None = None
 
     # --- Commercial pricing ----------------------------------------------
     pricing: ModelPricing | None = None
+    # Convenience boolean — True when the model has a $0/token tier
+    # (OpenRouter ``:free`` suffix, HF inference-API free model, etc).
+    # The price still lives on :attr:`pricing` set to all-zero; this
+    # flag exists so the UI can chip the row without dereferencing.
+    free_tier_available: bool = False
 
     # --- Performance -----------------------------------------------------
     benchmark_scores: list[BenchmarkScore] = Field(default_factory=list)

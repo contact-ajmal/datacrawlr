@@ -15,6 +15,7 @@ from datacrawlr.connectors import (  # noqa: F401
     huggingface_models,
     kaggle,
     openml,
+    openrouter_models,
     schema_org,
     zenodo,
 )

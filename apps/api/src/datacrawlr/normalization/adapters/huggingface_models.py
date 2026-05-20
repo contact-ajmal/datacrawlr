@@ -253,6 +253,13 @@ class HuggingFaceModelAdapter(BaseModelAdapter):
             "base_model_slug": _coerce_str(card.get("base_model")),
             "trained_on_dataset_slugs": [str(s) for s in datasets_trained],
             "finetuned_on_dataset_slugs": [str(s) for s in datasets_finetuned],
+            # HF *is* the canonical HF repo — set the cross-source key
+            # so the model dedup layer can collapse this row with the
+            # matching OpenRouter / vendor-API rows for the same model.
+            # Lower-cased because HF is case-insensitive for repo
+            # lookups and OpenRouter publishes lowercase ids; storing
+            # both as lowercase lets the dedup equality query land.
+            "huggingface_repo": repo_id.lower(),
             "released_at": _parse_iso(payload.get("createdAt")),
             "created_at": _parse_iso(payload.get("createdAt")),
             "updated_at": _parse_iso(payload.get("lastModified")),

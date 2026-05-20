@@ -641,9 +641,17 @@ class ModelRow(UUIDPrimaryKeyMixin, Base):
     finetuned_on_dataset_slugs: Mapped[list[str]] = mapped_column(
         JSONB, nullable=False, default=list, server_default="[]"
     )
+    # Cross-platform anchor: an "anthropic/claude-haiku-4-5" model on
+    # OpenRouter and the matching HF mirror both populate this with
+    # the same canonical HF repo id, so the dedup layer can collapse
+    # them in one query.
+    huggingface_repo: Mapped[str | None] = mapped_column(String(255), nullable=True)
 
     # --- Commercial pricing ----------------------------------------------
     pricing: Mapped[dict[str, Any] | None] = mapped_column(JSONB, nullable=True)
+    free_tier_available: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default="false"
+    )
 
     # --- Performance -----------------------------------------------------
     # Per-benchmark detail lives in :class:`BenchmarkScoreRow`; the two
@@ -698,6 +706,7 @@ class ModelRow(UUIDPrimaryKeyMixin, Base):
         Index("ix_models_popularity_score_desc", "popularity_score"),
         Index("ix_models_released_at_desc", "released_at"),
         Index("ix_models_model_family", "model_family"),
+        Index("ix_models_huggingface_repo", "huggingface_repo"),
         # Tags need GIN for the @> contains-any operator the search
         # facets use; create_index in the migration uses postgresql_using="gin".
     )
@@ -706,6 +715,57 @@ class ModelRow(UUIDPrimaryKeyMixin, Base):
     def model_id(self) -> str:
         """String form of the row's UUID id; matches the Pydantic field."""
         return str(self.id)
+
+
+class ModelSourceLink(UUIDPrimaryKeyMixin, Base):
+    """One row per (canonical-model, upstream-source) association.
+
+    Mirrors :class:`DatasetSourceLink` on the model lane. The HF Models
+    crawler and the OpenRouter crawler both write a row here; when the
+    dedup layer realises they describe the same canonical model the
+    second row is re-targeted to point at the same ``model_id``.
+
+    Invariants:
+        - ``(source_platform, source_native_id)`` is globally unique
+          on the model index.
+        - At most one row per ``model_id`` has ``is_primary = TRUE``
+          (enforced by a partial unique index in the migration).
+        - ``merged_from`` captures the prior canonical id when dedup
+          re-targets a link.
+    """
+
+    __tablename__ = "model_source_links"
+
+    model_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("models.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    source_platform: Mapped[str] = mapped_column(String(64), nullable=False)
+    source_native_id: Mapped[str] = mapped_column(String(512), nullable=False)
+    source_url: Mapped[str] = mapped_column(Text, nullable=False)
+    is_primary: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default="false"
+    )
+    discovered_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        server_default=func.now(),
+        nullable=False,
+    )
+    merged_from: Mapped[uuid.UUID | None] = mapped_column(
+        Uuid(as_uuid=True),
+        nullable=True,
+    )
+
+    __table_args__ = (
+        UniqueConstraint(
+            "source_platform",
+            "source_native_id",
+            name="uq_model_source_link_native",
+        ),
+        Index("ix_model_source_links_model_id", "model_id"),
+        Index("ix_model_source_links_platform", "source_platform"),
+    )
 
 
 class BenchmarkScoreRow(UUIDPrimaryKeyMixin, Base):
@@ -807,6 +867,7 @@ __all__ = [
     "DatasetSourceLink",
     "ModelDatasetLink",
     "ModelRow",
+    "ModelSourceLink",
     "SourceRow",
     "TakedownRow",
 ]
