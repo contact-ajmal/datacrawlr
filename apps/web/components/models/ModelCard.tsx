@@ -7,6 +7,7 @@ import {
   type LucideIcon,
 } from "lucide-react"
 
+import { ModelCompareAction } from "@/components/models/ModelCompareAction"
 import { StandardCard } from "@/components/shared/Cards"
 import { Shimmer } from "@/components/shared/Shimmer"
 import { Badge } from "@/components/ui/badge"
@@ -103,7 +104,15 @@ export function ModelCard({ model, className }: ModelCardProps) {
       )}
       aria-label={`${model.name} by ${model.organization ?? "unknown"}`}
     >
-      <StandardCard className="!p-5 group-hover:border-strong">
+      <StandardCard className="relative !p-5 group-hover:border-strong">
+        {/* Hover-only "Compare" action — absolute so it doesn't reflow the
+            card and stops propagation so the wrapping Link doesn't fire. */}
+        <ModelCompareAction
+          slug={model.slug}
+          name={model.name}
+          className="absolute right-3 top-3 z-10"
+        />
+
         {/* Top row */}
         <div className="flex items-start justify-between gap-3">
           <div className="min-w-0 flex-1">

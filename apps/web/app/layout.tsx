@@ -6,6 +6,7 @@ import { Toaster } from "sonner"
 import { ComparisonTray } from "@/components/dataset/ComparisonTray"
 import { GlobalShortcuts } from "@/components/layout/GlobalShortcuts"
 import { TopBar } from "@/components/layout/TopBar"
+import { ModelComparisonTray } from "@/components/models/ModelComparisonTray"
 import { ThemeProvider } from "@/components/theme-provider"
 import { TooltipProvider } from "@/components/ui/tooltip"
 import "./globals.css"
@@ -65,6 +66,7 @@ export default function RootLayout({
               <TopBar />
               {children}
               <ComparisonTray />
+              <ModelComparisonTray />
               <GlobalShortcuts />
               <Toaster
                 theme="dark"
