@@ -36,7 +36,7 @@ export function GlobalShortcuts() {
   useKeyboardShortcut("g h", () => router.push("/"))
   useKeyboardShortcut("g s", () => router.push("/search"))
   useKeyboardShortcut("g e", () => router.push("/explore"))
-  useKeyboardShortcut("g c", () => router.push("/collections"))
+  useKeyboardShortcut("g m", () => router.push("/models"))
 
   return (
     <>

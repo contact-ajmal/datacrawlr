@@ -1,10 +1,10 @@
 import type {
+  BenchmarkScore,
   Citation,
-  Collection,
-  Curator,
   Dataset,
   GraphEdge,
   GraphNode,
+  Model,
   SchemaField,
   SearchFilters,
   SearchResponse,
@@ -1608,607 +1608,590 @@ function toGraphNode(d: Dataset): GraphNode {
 }
 
 // ----------------------------------------------------------------------------
-// Curators + Collections
+// Models — fixtures for /models, /models/[slug], and the leaderboard. Cover
+// varied access types (commercial-api, open-weights, open-source) and
+// organizations so filter UIs have something to bite on.
 // ----------------------------------------------------------------------------
 
-export const curators: Curator[] = [
-  {
-    id: "cur-001",
-    name: "Maya Chen",
-    bio: "ML platform engineer, ex-Google Research. Cares more about data than parameters; runs eval suites for fun.",
-  },
-  {
-    id: "cur-002",
-    name: "Diego Romero",
-    bio: "Researcher at TUM working on foundation models for science. Author of two of the OpenWebMath follow-up papers.",
-  },
-  {
-    id: "cur-003",
-    name: "Priya Nair",
-    bio: "Senior data scientist at a healthcare startup. Has trained more medical models than is reasonable, broken at least three.",
-  },
-  {
-    id: "cur-004",
-    name: "Sam Voss",
-    bio: "Time series forecasting at a quant fund. Maintains FlightDelay-Decade and the AudioSet re-cleaning toolchain.",
-  },
-  {
-    id: "cur-005",
-    name: "Pavel Iyer",
-    bio: "Audio ML engineer, former member of the AudioSet team. Believes most audio benchmarks lie about SNR.",
-  },
-]
-
-export const collections: Collection[] = [
-  {
-    id: "col-001",
-    slug: "best-nlp-fine-tuning",
-    title: "Best NLP datasets for fine-tuning",
-    description:
-      "What we actually pick when we need to teach a model a new domain in a few hours.",
-    curator: curators[0],
-    tag: "NLP",
-    facets: {
-      function: "fine-tuning",
-      audience: "ml-engineers",
-    },
-    datasetSlugs: [
-      "wikitext-103-refined",
-      "openwebmath-plus",
-      "stackoverflow-code-pairs",
-      "codesearchnet-refined",
-      "newsroom-sum-xl",
-      "arxiv-abstracts-2025",
-      "multilegal-eu",
-      "reddit-dialog-7m",
-    ],
-    datasetEntries: [
-      {
-        slug: "wikitext-103-refined",
-        note: "The canonical English baseline. If a fine-tune doesn't pick up the patterns here, your training loop is broken — not the data.",
-      },
-      {
-        slug: "openwebmath-plus",
-        note: "Math reasoning ground truth. Useful even outside math: it forces the model to keep multi-step chains coherent.",
-      },
-      {
-        slug: "stackoverflow-code-pairs",
-        note: "Question/answer code pairs at a scale you can actually train on. Pair with CodeSearchNet for full coverage.",
-      },
-      {
-        slug: "reddit-dialog-7m",
-        note: "The conversational fallback when everything else is too formal. Read the license carefully before shipping anything trained on it.",
-      },
-    ],
-    createdAt: "2026-01-12",
-    updatedAt: "2026-04-22",
-    note: `## Why this list
-
-After running ~40 fine-tuning experiments across two teams, these are the corpora I keep coming back to. The shared property: each one has *enough internal structure* that a model can learn patterns without overfitting to surface artifacts.
-
-## How to read it
-
-Start at the top. **WikiText-103-Refined** and **OpenWebMath-Plus** are the standard "does my training loop even work" sanity checks. The next four are domain-specific: code (StackOverflow + CodeSearchNet), summarization (NewsroomSum), and academic abstracts (arXiv).
-
-The last two are situational. **MultiLegal-EU** is excellent if you need cross-lingual legal coverage and useless otherwise. **RedditDialog-7M** is the one I reach for when I need real conversational structure — but the licensing is genuinely a headache, so check with your legal team first.
-
-## What I'd skip
-
-You'll notice CommonCrawl-Curated isn't here. It's great for pretraining, terrible for fine-tuning — too noisy, too unfocused. Use it when you're teaching a model what English is, not when you're teaching it what *good* English looks like.`,
-  },
-  {
-    id: "col-002",
-    slug: "computer-vision-essentials",
-    title: "Computer vision under 1GB",
-    description:
-      "Vision corpora small enough to fit on a laptop, useful enough to ship something with.",
-    curator: curators[1],
-    tag: "Computer Vision",
-    facets: {
-      function: "training",
-      audience: "ml-engineers",
-    },
-    datasetSlugs: [
-      "fashion-mnist-pro",
-      "facemask-crowd",
-      "satellite-crop-2024",
-      "openimages-filtered",
-      "medical-imagenet-v3",
-    ],
-    createdAt: "2026-02-04",
-    updatedAt: "2026-03-30",
-    note: `## A note on "under 1GB"
-
-Strict under-1GB image datasets are vanishingly rare in 2026 — the field has moved toward foundation-scale corpora that don't fit on a workstation, let alone a laptop. So I'm including a mix: **Fashion-MNIST-Pro** and **FaceMask-Crowd** genuinely fit, while the rest are practical because their official sample subsets do.
-
-## What's worth your time
-
-**Fashion-MNIST-Pro** is the modern teaching dataset — drop-in replacement for the original Fashion-MNIST with realistic resolution and a richer taxonomy. Use it for tutorials, sanity checks, and prototypes.
-
-For real work, **OpenImages-Filtered** with a sampled split is the most honest starting point: it's broad, the NSFW filtering is already done, and the CC-BY license is friendly. **SatelliteCrop-2024** and **MedicalImageNet-v3** are domain-specific and worth the disk if you're in those fields.
-
-## What to expect
-
-Performance numbers from these will undershoot what's possible on full-scale corpora. That's fine — these are for shipping something *now*, not for chasing benchmarks.`,
-  },
-  {
-    id: "col-003",
-    slug: "privacy-safe-medical",
-    title: "Privacy-safe medical datasets",
-    description:
-      "Medical-domain corpora where the PHI risk is either zero or genuinely engineered out.",
-    curator: curators[2],
-    tag: "Medical",
-    facets: {
-      function: "benchmarking",
-      industry: "healthcare",
-      audience: "researchers",
-    },
-    datasetEntries: [
-      {
-        slug: "medical-notes-synthetic",
-        note: "Only medical NLP corpus I trust without legal review. Synthetic from the ground up.",
-      },
-      {
-        slug: "medical-imagenet-v3",
-        note: "De-identified imaging with documented methodology — read the README, not the marketing.",
-      },
-      {
-        slug: "facemask-crowd",
-        note: "Not strictly clinical, but useful for any model that needs to recognise people-with-coverings without scraping faces.",
-      },
-    ],
-    datasetSlugs: [
-      "medical-notes-synthetic",
-      "medical-imagenet-v3",
-      "credit-risk-synth",
-      "facemask-crowd",
-    ],
-    createdAt: "2026-01-28",
-    updatedAt: "2026-04-11",
-    note: `## Why "privacy-safe" needs scare quotes
-
-Most "de-identified" medical datasets I've audited still leak. Names get redacted but locations don't. Demographics are coarse enough to re-identify rural patients. So when I say "privacy-safe," I mean *engineered to be private from the start* — synthetic, or aggressively de-identified with documented methodology.
-
-## The picks
-
-**MedicalNotes-Synthetic** is the only medical NLP dataset I trust to use without legal review. Zero real patient data. Apache 2.0. Use it for prototyping schemas, fine-tuning instruction templates, anything where the synthetic-to-real gap is acceptable.
-
-**MedicalImageNet-v3** is a hard *yes* for research and a hard *no* for production — CC-BY-NC blocks commercial use, but the de-identification is genuinely improved over earlier releases. Pair with internal real data.
-
-I included **CreditRisk-Synth** as an example of "the synthetic-data approach generalizes." Not medical, but the same playbook: aggregate-statistic-matching with a tunable noise knob.
-
-## The ones I avoid
-
-I don't list MIMIC-IV here even though it's the most common pick. Not because it's bad — it's excellent — but because the access process is a real commitment and most teams underestimate the BAA work involved.`,
-  },
-  {
-    id: "col-004",
-    slug: "time-series-forecasting",
-    title: "Time series for forecasting",
-    description:
-      "Real-world signals with enough history to actually train a model on.",
-    curator: curators[3],
-    tag: "Time Series",
-    facets: {
-      function: "forecasting",
-      industry: "finance",
-      audience: "data-scientists",
-    },
-    datasetSlugs: [
-      "flight-delay-decade",
-      "indoor-energy-tabular",
-      "nyc-taxi-2023",
-      "satellite-crop-2024",
-    ],
-    createdAt: "2026-02-15",
-    updatedAt: "2026-04-29",
-    note: `## What makes a good time-series dataset
-
-Three things, in order of importance: **(1)** enough history to capture seasonality (multi-year), **(2)** clean timestamps with a documented timezone, **(3)** an exogenous covariate or two so you're not just doing autoregression.
-
-The four picks below all clear that bar.
-
-## How to use them together
-
-Start with **FlightDelay-Decade**. It has eleven years of US domestic flights joined to NOAA weather and FAA aircraft metadata — that's *three* exogenous variables plus seasonality at week, year, and decade scales. It's the most pedagogically useful forecasting dataset I've encountered.
-
-**NYCTaxi-2023** is the right next step when you want to see your model on tighter time scales. **IndoorEnergy-Tabular** is appliance-level resolution which is rare; useful for ablation studies on disaggregation.
-
-**SatelliteCrop-2024** is the curveball: it's image data with an embedded NDVI time-series per tile. If your model can ingest both, the cross-modality training is genuinely interesting.
-
-## A warning
-
-Half the published forecasting benchmarks are leaky. The above are clean to my knowledge — if you find leakage, please open an issue.`,
-  },
-  {
-    id: "col-005",
-    slug: "multilingual-benchmarks",
-    title: "Multilingual benchmarks",
-    description:
-      "Cross-lingual corpora that aren't just English with a translation layer bolted on.",
-    curator: curators[0],
-    tag: "Multilingual",
-    facets: {
-      function: "evaluation",
-      audience: "researchers",
-    },
-    datasetSlugs: [
-      "multilegal-eu",
-      "commoncrawl-curated-2024",
-      "arxiv-abstracts-2025",
-      "wikitext-103-refined",
-    ],
-    createdAt: "2026-03-02",
-    updatedAt: "2026-04-18",
-    note: `## The "but does it work in Hindi?" test
-
-Most multilingual benchmarks are English with translations. That's not the same thing as being trained on, evaluated on, or even *competent* at low-resource languages. The corpora here are the few I trust to give an honest read.
-
-## Picks
-
-**MultiLegal-EU** is the strongest in the set: 23 EU languages, sentence-aligned, drawn from real legal text rather than synthetic translations. Alignment quality varies — EN/DE/FR/ES are excellent, MT (Maltese) is rough — and that's actually useful information.
-
-**CommonCrawl-Curated-2024** is included because *if you filter to per-language minimum-quality thresholds*, you get a usable cross-lingual pretraining base. The custom license is the catch.
-
-The last two are aspirational — **ArxivAbstracts-2025** is mostly English but reflects the modern multilingual research literature, and **WikiText-103-Refined** is included because the multilingual community uses it as a perplexity baseline. Don't claim multilingual capability based on these; do use them as anchors.
-
-## What I want next
-
-A real African-languages corpus. The ones in the wild are too small or too dialect-narrow. Open invitation to anyone curating one.`,
-  },
-  {
-    id: "col-006",
-    slug: "audio-that-doesnt-suck",
-    title: "Audio datasets that don't suck",
-    description:
-      "Audio corpora where the labels are correct, the SNR is documented, and the licensing is clear.",
-    curator: curators[4],
-    tag: "Audio",
-    facets: {
-      function: "training",
-      audience: "researchers",
-    },
-    datasetSlugs: [
-      "audioset-filtered",
-      "librispeech-clean-2024",
-      "envsounds-city",
-      "music-genre-fma-plus",
-    ],
-    createdAt: "2026-01-19",
-    updatedAt: "2026-04-25",
-    note: `## A confession
-
-I co-maintain two of the corpora on this list, so take the recommendation with that caveat. The reason both are here is that audio benchmarks are full of noisy labels and undocumented SNR, and I built these specifically because I was tired of squinting at the documentation.
-
-## The four
-
-**AudioSet-Filtered** is the general-purpose pick. The strong-labels subset is small but trustworthy; use it for evaluation. The full corpus is a great pretraining base if you accept the YouTube link rot.
-
-**LibriSpeech-Clean-2024** is the standard English ASR benchmark. The 2024 re-cleaning fixed the alignment issues that plagued the original release; the per-utterance SNR estimates are the headline feature.
-
-**EnvSounds-City** is the urban-soundscape corpus — twelve cities across four continents, and the recordings are consistent quality (rare for crowd-sourced). Use for any urban acoustic monitoring task.
-
-**MusicGenre-FMA-Plus** is for music — 30 genres, full-track audio, clean tag taxonomy. Just remember per-track licenses vary.
-
-## What I won't include
-
-Anything where the SNR isn't documented. If a corpus's docs don't tell you what you're listening to, you can't evaluate honestly.`,
-  },
-  {
-    id: "col-007",
-    slug: "computer-vision-retail",
-    title: "Computer vision for retail",
-    description:
-      "Product imagery, shelf scenes, and customer-flow corpora picked for actual store environments.",
-    curator: curators[1],
-    tag: "Retail CV",
-    facets: {
-      function: "training",
-      industry: "retail",
-      audience: "ml-engineers",
-    },
-    datasetSlugs: [
-      "fashion-mnist-pro",
-      "openimages-filtered",
-      "facemask-crowd",
-      "satellite-crop-2024",
-      "medical-imagenet-v3",
-    ],
-    createdAt: "2026-02-21",
-    updatedAt: "2026-04-30",
-    note: `## What retail CV actually needs
-
-Retail teams almost always start by trying ImageNet-trained backbones and then spend three weeks learning that shelf photos look nothing like ImageNet. These five corpora bridge that gap.
-
-## Picks
-
-**Fashion-MNIST-Pro** is the warm-up — clean, multi-class apparel labels. **OpenImages-Filtered** brings the broad product taxonomy with a sane license. **FaceMask-Crowd** is in here because retail security and queue analytics is a real problem with a real corpus.
-
-**SatelliteCrop-2024** is the curveball: site-selection teams use overhead imagery, and this is the only well-documented multi-spectral set I trust.
-
-## What's missing
-
-A true on-shelf SKU recognition dataset. The ones in the wild are either toy-sized or behind aggressive licensing. If you build one, please tell us.`,
-  },
-  {
-    id: "col-008",
-    slug: "climate-forecasting",
-    title: "Climate data for forecasting",
-    description:
-      "Multi-decade weather + climate signals where the timestamps and units are honest.",
-    curator: curators[3],
-    tag: "Climate",
-    facets: {
-      function: "forecasting",
-      industry: "climate",
-      audience: "researchers",
-    },
-    datasetSlugs: [
-      "flight-delay-decade",
-      "satellite-crop-2024",
-      "indoor-energy-tabular",
-      "nyc-taxi-2023",
-      "arxiv-abstracts-2025",
-    ],
-    createdAt: "2026-03-08",
-    updatedAt: "2026-05-02",
-    note: `## The trust problem
-
-Most climate datasets you find online have either silent unit conversions or undocumented gap-filling. The ones below have their warts documented openly, which is honestly more important than being clean.
-
-## The picks
-
-**FlightDelay-Decade** carries an NOAA weather join — useful as a sanity-check baseline for any short-horizon meteorological forecasting. **SatelliteCrop-2024** doubles as a climate signal because it carries multi-year NDVI per tile.
-
-**IndoorEnergy-Tabular** is included because residential energy demand is one of the few climate-adjacent signals you can train on without an HPC budget.
-
-## What's not here
-
-Anything from CMIP6. Wonderful data but the access pipeline alone is a multi-week project. Use the picks above to *learn* the modeling, then graduate to CMIP6 when you've earned it.`,
-  },
-  {
-    id: "col-009",
-    slug: "tabular-automl",
-    title: "Tabular datasets for autoML benchmarks",
-    description:
-      "Tabular corpora that AutoML libraries can chew on without the usual schema-misery.",
-    curator: curators[0],
-    tag: "AutoML",
-    facets: {
-      function: "benchmarking",
-      audience: "data-scientists",
-    },
-    datasetSlugs: [
-      "credit-risk-synth",
-      "indoor-energy-tabular",
-      "flight-delay-decade",
-      "nyc-taxi-2023",
-      "fashion-mnist-pro",
-    ],
-    createdAt: "2026-01-30",
-    updatedAt: "2026-04-09",
-    note: `## What "AutoML-friendly" actually means
-
-A surprising amount of "tabular" data on Kaggle is actually mixed: free-text columns, embedded JSON, geocodes that need parsing. The picks below are *honest tabular* — numeric + categorical, mostly clean, with documented types.
-
-## The picks
-
-**CreditRisk-Synth** is the workhorse: synthetic credit scoring, calibrated against real distributions, and small enough to iterate fast. **IndoorEnergy-Tabular** brings a regression target with seasonality. **FlightDelay-Decade** is a classification benchmark with enough rows to actually exercise tree ensembles.
-
-**NYCTaxi-2023** is included as the "large tabular" pick — once your AutoML library handles 100M rows, this is where you test it.
-
-## What's missing
-
-A solid mixed-type tabular benchmark with documented missingness. Most "missingness" datasets in the wild are missing-at-random by construction, which is the easy case.`,
-  },
-  {
-    id: "col-010",
-    slug: "code-completion-corpora",
-    title: "Code completion datasets",
-    description:
-      "Source-code corpora that the modern code-LM teams actually fine-tune on.",
-    curator: curators[1],
-    tag: "Code",
-    facets: {
-      function: "fine-tuning",
-      audience: "ml-engineers",
-    },
-    datasetSlugs: [
-      "stackoverflow-code-pairs",
-      "codesearchnet-refined",
-      "openwebmath-plus",
-      "arxiv-abstracts-2025",
-      "wikitext-103-refined",
-    ],
-    createdAt: "2026-02-12",
-    updatedAt: "2026-05-04",
-    note: `## Why the obvious answer isn't enough
-
-Most code-LM teams start with The Stack and ship something workable. The four corpora below are what they reach for *next* when they need a behavior the base corpus can't deliver.
-
-## The picks
-
-**StackOverflow-Code-Pairs** gives you natural-language ↔ code pairs at scale. Use it for explainability, docstring generation, and "explain this snippet" fine-tunes.
-
-**CodeSearchNet-Refined** is the standard for code → docstring tasks. The 2024 re-cleaning fixed the language-imbalance problem (it used to be 70% Python, now it's 35%).
-
-**OpenWebMath-Plus** is here because math-and-code overlap is the difference between a useful and a useless code model.
-
-## What I won't recommend
-
-The bare-form The Stack. Use the curated subsets — the unfiltered version still has license-confused code that'll hurt downstream.`,
-  },
-  {
-    id: "col-011",
-    slug: "recently-updated",
-    title: "Updated this month — fresh picks",
-    description:
-      "Collections refreshed in the last 30 days. The most recent thinking on what's worth using.",
-    curator: curators[0],
-    tag: "Fresh",
-    facets: {
-      audience: "ml-engineers",
-    },
-    datasetSlugs: [
-      "wikitext-103-refined",
-      "openwebmath-plus",
-      "audioset-filtered",
-      "librispeech-clean-2024",
-      "openimages-filtered",
-      "fashion-mnist-pro",
-    ],
-    createdAt: "2026-05-01",
-    updatedAt: "2026-05-15",
-    note: `## What this is
-
-A rolling cross-domain pick of datasets that either *appeared* or got a *substantive update* in the last 30 days. Use as the discovery feed when you just want to know what's new.
-
-## How I choose
-
-Rules: (1) the update changed more than the README, (2) the change is documented in a release notes file, (3) the maintainer responds when you file an issue.
-
-That last bullet eliminates more candidates than the first two combined.
-
-## What you'll find here
-
-This month leaned hard on NLP and audio — see the picks above for what's freshest. CV updates were quieter; vision teams seem to be in foundation-model holding pattern.`,
-  },
-  {
-    id: "col-012",
-    slug: "low-resource-languages",
-    title: "Low-resource languages — corpora & lexicons",
-    description:
-      "Genuinely useful corpora for languages with under 1M Wikipedia tokens.",
-    curator: curators[2],
-    tag: "Low-resource NLP",
-    facets: {
-      audience: "researchers",
-    },
-    datasetSlugs: [
-      "multilegal-eu",
-      "commoncrawl-curated-2024",
-      "reddit-dialog-7m",
-      "wikitext-103-refined",
-      "arxiv-abstracts-2025",
-    ],
-    createdAt: "2026-03-12",
-    updatedAt: "2026-04-20",
-    note: `## The "is there anything in my language" question
-
-If you work on an under-resourced language, the answer is usually "barely." The five corpora here are the closest thing to a starting kit.
-
-## The picks
-
-**MultiLegal-EU** is the gold-standard *parallel* corpus — sentence-aligned across 23 EU languages, with Maltese and Irish carrying enough text to actually train on.
-
-**CommonCrawl-Curated-2024** is the only way to get pretraining-scale text in many low-resource languages, *but* the per-language filtering is up to you and the noise is real.
-
-The rest are baselines — useful primarily as cross-lingual transfer anchors.
-
-## What we still need
-
-A community-curated South Asian corpus. Tamil, Telugu, Bengali, Marathi all have nothing comparable to the EU set. This is the highest-value gap in open NLP data right now.`,
-  },
-  {
-    id: "col-013",
-    slug: "synthetic-datasets-trustworthy",
-    title: "Synthetic datasets you can trust",
-    description:
-      "Synthetic corpora whose generation methodology is documented well enough to actually audit.",
-    curator: curators[2],
-    tag: "Synthetic",
-    facets: {
-      function: "training",
-      industry: "research",
-      audience: "ml-engineers",
-    },
-    datasetSlugs: [
-      "credit-risk-synth",
-      "medical-notes-synthetic",
-      "facemask-crowd",
-      "openwebmath-plus",
-    ],
-    createdAt: "2026-02-26",
-    updatedAt: "2026-04-15",
-    note: `## Why this list
-
-Synthetic data shipped without a methodology paper is essentially un-auditable — you can't tell if the generator is just memorizing a training distribution. The picks below all publish their generation process.
-
-## The picks
-
-**CreditRisk-Synth** is the cleanest example of "calibrated synthetic": aggregate statistics match a documented real source, but no individual is recoverable.
-
-**MedicalNotes-Synthetic** is the only medical NLP corpus I'd let a hobbyist touch — zero PHI risk by construction.
-
-**FaceMask-Crowd** is partly synthetic (compositing). The compositing pipeline is documented and the seams are visible if you look, which I prefer to invisible-and-undocumented.
-
-**OpenWebMath-Plus** has a synthetic answer-key layer; the generation prompts and validation rules are public.
-
-## What I won't recommend
-
-Any "synthetic" dataset that doesn't disclose its generator architecture. The marketing copy is uniformly "indistinguishable from real" and the empirical answer is uniformly "no, you can tell from a kernel-density plot."`,
-  },
-]
-
-interface CollectionFilters {
-  function?: string
-  industry?: string
-  audience?: string
-  /** "recently-updated" → updatedAt within the past 30 days. */
-  freshness?: string
+const _now = "2026-05-20T00:00:00Z"
+
+function score(
+  benchmark: BenchmarkScore["benchmark"],
+  value: number,
+  source: BenchmarkScore["source"] = "vendor-reported",
+  scoreFormat = "0-100"
+): BenchmarkScore {
+  return {
+    benchmark,
+    score: value,
+    scoreFormat,
+    measuredAt: "2026-04-15T00:00:00Z",
+    source,
+  }
 }
 
-const _RECENT_DAYS = 30
+function _model(partial: Partial<Model> & Pick<Model, "slug" | "name">): Model {
+  return {
+    modelId: partial.modelId ?? partial.slug,
+    slug: partial.slug,
+    name: partial.name,
+    shortDescription: partial.shortDescription ?? "",
+    longDescription: partial.longDescription,
+    sourcePlatform: partial.sourcePlatform ?? "huggingface",
+    sourceUrl: partial.sourceUrl ?? `https://huggingface.co/${partial.slug}`,
+    huggingfaceRepo: partial.huggingfaceRepo,
+    paperUrl: partial.paperUrl,
+    blogUrl: partial.blogUrl,
+    architecture: partial.architecture,
+    parameters: partial.parameters,
+    activeParameters: partial.activeParameters,
+    contextWindow: partial.contextWindow,
+    maxOutputTokens: partial.maxOutputTokens,
+    modalitiesInput: partial.modalitiesInput ?? ["text"],
+    modalitiesOutput: partial.modalitiesOutput ?? ["text"],
+    languages: partial.languages ?? ["en"],
+    creators: partial.creators ?? [],
+    organization: partial.organization,
+    baseModel: partial.baseModel,
+    trainedOnDatasetSlugs: partial.trainedOnDatasetSlugs ?? [],
+    finetunedOnDatasetSlugs: partial.finetunedOnDatasetSlugs ?? [],
+    releasedAt: partial.releasedAt,
+    lastUpdated: partial.lastUpdated ?? _now,
+    accessType: partial.accessType ?? "open-weights",
+    license: partial.license,
+    licenseType: partial.licenseType ?? "permissive",
+    licenseIntelligence: partial.licenseIntelligence ?? {
+      commercialUse: true,
+      attributionRequired: true,
+      redistributionAllowed: true,
+      modificationAllowed: true,
+      riskLevel: "low",
+    },
+    commercialUseAllowed: partial.commercialUseAllowed ?? true,
+    weightsAvailable: partial.weightsAvailable ?? true,
+    weightsUrl: partial.weightsUrl,
+    pricing: partial.pricing,
+    benchmarkScores: partial.benchmarkScores ?? [],
+    compositeScore: partial.compositeScore,
+    compositeRank: partial.compositeRank,
+    downloadsCount: partial.downloadsCount,
+    likesCount: partial.likesCount,
+    popularityScore: partial.popularityScore ?? 50,
+    qualityScore: partial.qualityScore ?? 75,
+    freshnessScore: partial.freshnessScore ?? 80,
+    aiSummary: partial.aiSummary,
+    aiInsights: partial.aiInsights ?? [],
+    warnings: partial.warnings ?? [],
+    tags: partial.tags ?? [],
+    indexedAt: partial.indexedAt ?? _now,
+    lastSeenAt: partial.lastSeenAt ?? _now,
+  }
+}
 
-function _matchesFilters(c: Collection, f: CollectionFilters): boolean {
-  if (f.function && c.facets?.function !== f.function) return false
-  if (f.industry && c.facets?.industry !== f.industry) return false
-  if (f.audience && c.facets?.audience !== f.audience) return false
-  if (f.freshness === "recently-updated") {
-    const ageMs = Date.now() - +new Date(c.updatedAt)
-    if (ageMs > _RECENT_DAYS * 24 * 60 * 60 * 1000) return false
+export const models: Model[] = [
+  // ---- Frontier commercial APIs ----
+  _model({
+    slug: "or-anthropic-claude-opus-4-7",
+    name: "Claude Opus 4.7",
+    organization: "Anthropic",
+    sourcePlatform: "anthropic",
+    sourceUrl: "https://www.anthropic.com/claude",
+    accessType: "commercial-api",
+    weightsAvailable: false,
+    license: "Anthropic Commercial",
+    licenseType: "proprietary",
+    licenseIntelligence: { commercialUse: true, attributionRequired: false, redistributionAllowed: false, modificationAllowed: false, riskLevel: "low" },
+    contextWindow: 500_000,
+    maxOutputTokens: 8192,
+    architecture: "transformer-decoder",
+    creators: [{ name: "Anthropic" }],
+    pricing: { inputPerMillionTokens: 15, outputPerMillionTokens: 75, cachedInputPerMillionTokens: 1.5, imagePerMillion: null, provider: "Anthropic", currency: "USD", freeTierAvailable: false },
+    benchmarkScores: [score("mmlu-pro", 88.5), score("gpqa", 65.2), score("humaneval", 92.1), score("math", 78.0), score("ifeval", 94.5)],
+    compositeScore: 92, compositeRank: 1,
+    popularityScore: 99, qualityScore: 98, freshnessScore: 95,
+    shortDescription: "Anthropic's flagship reasoning model with 500K context.",
+    aiSummary: "Best-in-class for analysis, coding, and long-context tasks.",
+    aiInsights: ["Strong at agentic workflows", "Highest GPQA among commercial-API tier"],
+    tags: ["frontier", "reasoning", "agentic"],
+    releasedAt: "2026-03-12",
+  }),
+  _model({
+    slug: "or-openai-gpt-5",
+    name: "GPT-5",
+    organization: "OpenAI",
+    sourcePlatform: "openai",
+    sourceUrl: "https://platform.openai.com/docs/models/gpt-5",
+    accessType: "commercial-api",
+    weightsAvailable: false,
+    license: "OpenAI Commercial",
+    licenseType: "proprietary",
+    licenseIntelligence: { commercialUse: true, attributionRequired: false, redistributionAllowed: false, modificationAllowed: false, riskLevel: "low" },
+    contextWindow: 1_000_000,
+    maxOutputTokens: 16384,
+    creators: [{ name: "OpenAI" }],
+    pricing: { inputPerMillionTokens: 10, outputPerMillionTokens: 30, cachedInputPerMillionTokens: 2.5, imagePerMillion: null, provider: "OpenAI", currency: "USD", freeTierAvailable: false },
+    benchmarkScores: [score("mmlu-pro", 87.1), score("gpqa", 62.8), score("humaneval", 94.0), score("math", 80.5), score("ifeval", 92.0)],
+    compositeScore: 91, compositeRank: 2,
+    popularityScore: 98, qualityScore: 96, freshnessScore: 90,
+    shortDescription: "OpenAI's multimodal flagship with the longest context in the market.",
+    tags: ["frontier", "multimodal"],
+    modalitiesInput: ["text", "image", "audio"],
+    releasedAt: "2026-02-04",
+  }),
+  _model({
+    slug: "or-google-gemini-3-pro",
+    name: "Gemini 3 Pro",
+    organization: "Google",
+    sourcePlatform: "google",
+    sourceUrl: "https://ai.google.dev/gemini-api/docs/models/gemini",
+    accessType: "commercial-api",
+    weightsAvailable: false,
+    license: "Google Commercial",
+    licenseType: "proprietary",
+    licenseIntelligence: { commercialUse: true, attributionRequired: false, redistributionAllowed: false, modificationAllowed: false, riskLevel: "low" },
+    contextWindow: 2_000_000,
+    creators: [{ name: "Google DeepMind" }],
+    pricing: { inputPerMillionTokens: 7, outputPerMillionTokens: 21, cachedInputPerMillionTokens: 1.75, imagePerMillion: null, provider: "Google", currency: "USD", freeTierAvailable: true, freeTierNotes: "Free tier via AI Studio with rate limits." },
+    benchmarkScores: [score("mmlu-pro", 85.4), score("gpqa", 60.1), score("humaneval", 90.0), score("math", 76.3), score("ifeval", 91.8)],
+    compositeScore: 89, compositeRank: 3,
+    popularityScore: 92, qualityScore: 94, freshnessScore: 88,
+    shortDescription: "Google's multimodal model with industry-leading 2M context window.",
+    modalitiesInput: ["text", "image", "video", "audio"],
+    tags: ["frontier", "multimodal", "long-context"],
+    releasedAt: "2026-01-18",
+  }),
+  // ---- Open-weights frontier ----
+  _model({
+    slug: "hf-meta-llama-llama-4-maverick",
+    name: "Llama 4 Maverick",
+    organization: "Meta",
+    sourcePlatform: "huggingface",
+    huggingfaceRepo: "meta-llama/Llama-4-Maverick",
+    sourceUrl: "https://huggingface.co/meta-llama/Llama-4-Maverick",
+    accessType: "open-weights",
+    weightsAvailable: true,
+    weightsUrl: "https://huggingface.co/meta-llama/Llama-4-Maverick",
+    license: "Llama 4 Community License",
+    licenseType: "restrictive",
+    licenseIntelligence: { commercialUse: true, attributionRequired: true, redistributionAllowed: true, modificationAllowed: true, riskLevel: "medium", notes: "Acceptable use policy applies; redistribution requires upstream attribution." },
+    parameters: 400_000_000_000,
+    activeParameters: 17_000_000_000,
+    contextWindow: 256_000,
+    creators: [{ name: "Meta AI" }],
+    benchmarkScores: [score("mmlu-pro", 83.2, "open-llm-leaderboard"), score("gpqa", 55.0, "open-llm-leaderboard"), score("humaneval", 88.5, "open-llm-leaderboard"), score("math", 70.4, "open-llm-leaderboard"), score("ifeval", 89.5, "open-llm-leaderboard")],
+    compositeScore: 84, compositeRank: 4,
+    popularityScore: 95, qualityScore: 90, freshnessScore: 92,
+    shortDescription: "Meta's open-weights frontier — MoE architecture with 17B active params.",
+    architecture: "moe-transformer",
+    tags: ["frontier", "open-weights", "moe"],
+    releasedAt: "2026-04-02",
+  }),
+  _model({
+    slug: "hf-deepseek-ai-deepseek-v3-2",
+    name: "DeepSeek V3.2",
+    organization: "DeepSeek",
+    sourcePlatform: "huggingface",
+    huggingfaceRepo: "deepseek-ai/DeepSeek-V3.2",
+    sourceUrl: "https://huggingface.co/deepseek-ai/DeepSeek-V3.2",
+    accessType: "open-weights",
+    weightsAvailable: true,
+    license: "DeepSeek License",
+    licenseType: "permissive",
+    licenseIntelligence: { commercialUse: true, attributionRequired: true, redistributionAllowed: true, modificationAllowed: true, riskLevel: "low" },
+    parameters: 671_000_000_000,
+    activeParameters: 37_000_000_000,
+    contextWindow: 128_000,
+    creators: [{ name: "DeepSeek AI" }],
+    benchmarkScores: [score("mmlu-pro", 82.8, "open-llm-leaderboard"), score("gpqa", 53.5, "open-llm-leaderboard"), score("humaneval", 89.0, "open-llm-leaderboard"), score("math", 74.0, "open-llm-leaderboard"), score("livecodebench", 60.4, "open-llm-leaderboard")],
+    compositeScore: 83, compositeRank: 5,
+    popularityScore: 94, qualityScore: 89, freshnessScore: 88,
+    shortDescription: "Open-weights MoE with strong code and math reasoning.",
+    architecture: "moe-transformer",
+    tags: ["frontier", "open-weights", "moe", "code"],
+    releasedAt: "2026-03-25",
+  }),
+  _model({
+    slug: "hf-qwen-qwen3-235b-a22b",
+    name: "Qwen3 235B-A22B",
+    organization: "Qwen",
+    sourcePlatform: "huggingface",
+    huggingfaceRepo: "Qwen/Qwen3-235B-A22B",
+    sourceUrl: "https://huggingface.co/Qwen/Qwen3-235B-A22B",
+    accessType: "open-weights",
+    weightsAvailable: true,
+    license: "Apache-2.0",
+    licenseType: "permissive",
+    parameters: 235_000_000_000,
+    activeParameters: 22_000_000_000,
+    contextWindow: 128_000,
+    creators: [{ name: "Alibaba Qwen team" }],
+    benchmarkScores: [score("mmlu-pro", 80.2, "open-llm-leaderboard"), score("gpqa", 51.0, "open-llm-leaderboard"), score("humaneval", 86.0, "open-llm-leaderboard"), score("math", 71.5, "open-llm-leaderboard"), score("ifeval", 87.0, "open-llm-leaderboard")],
+    compositeScore: 80, compositeRank: 6,
+    popularityScore: 90, qualityScore: 86, freshnessScore: 86,
+    shortDescription: "Alibaba's frontier open-weights model — Apache-2.0 licensed.",
+    architecture: "moe-transformer",
+    languages: ["en", "zh", "es", "fr", "de", "ar"],
+    tags: ["frontier", "open-weights", "multilingual"],
+    releasedAt: "2026-04-29",
+  }),
+  // ---- Mid-tier open-weights ----
+  _model({
+    slug: "hf-mistralai-mistral-large-2",
+    name: "Mistral Large 2",
+    organization: "Mistral AI",
+    sourcePlatform: "huggingface",
+    huggingfaceRepo: "mistralai/Mistral-Large-2",
+    sourceUrl: "https://huggingface.co/mistralai/Mistral-Large-2",
+    accessType: "open-weights",
+    weightsAvailable: true,
+    license: "Mistral AI Research License",
+    licenseType: "non_commercial",
+    licenseIntelligence: { commercialUse: false, attributionRequired: true, redistributionAllowed: true, modificationAllowed: true, riskLevel: "medium" },
+    commercialUseAllowed: false,
+    parameters: 123_000_000_000,
+    contextWindow: 128_000,
+    creators: [{ name: "Mistral AI" }],
+    benchmarkScores: [score("mmlu-pro", 75.8), score("gpqa", 46.5), score("humaneval", 82.0), score("math", 65.0), score("ifeval", 84.2)],
+    compositeScore: 75, compositeRank: 8,
+    popularityScore: 80, qualityScore: 82, freshnessScore: 75,
+    shortDescription: "Strong open-weights model — non-commercial license restricts production use.",
+    tags: ["open-weights", "non-commercial"],
+    languages: ["en", "fr", "de", "es", "it"],
+    releasedAt: "2026-01-08",
+  }),
+  // ---- Smaller open-weights ----
+  _model({
+    slug: "hf-google-gemma-3-9b-it",
+    name: "Gemma 3 9B Instruct",
+    organization: "Google",
+    sourcePlatform: "huggingface",
+    huggingfaceRepo: "google/gemma-3-9b-it",
+    sourceUrl: "https://huggingface.co/google/gemma-3-9b-it",
+    accessType: "open-weights",
+    weightsAvailable: true,
+    license: "Gemma Terms of Use",
+    licenseType: "permissive",
+    parameters: 9_000_000_000,
+    contextWindow: 8192,
+    creators: [{ name: "Google DeepMind" }],
+    benchmarkScores: [score("mmlu-pro", 60.5, "open-llm-leaderboard"), score("gpqa", 32.0, "open-llm-leaderboard"), score("humaneval", 65.5, "open-llm-leaderboard"), score("math", 42.0, "open-llm-leaderboard"), score("ifeval", 71.0, "open-llm-leaderboard")],
+    compositeScore: 58, compositeRank: 14,
+    popularityScore: 78, qualityScore: 72, freshnessScore: 80,
+    shortDescription: "Lightweight 9B instruct model — fits on a single consumer GPU.",
+    tags: ["small", "open-weights", "instruct"],
+    releasedAt: "2026-02-15",
+  }),
+  _model({
+    slug: "hf-meta-llama-llama-3-3-70b-instruct",
+    name: "Llama 3.3 70B Instruct",
+    organization: "Meta",
+    sourcePlatform: "huggingface",
+    huggingfaceRepo: "meta-llama/Llama-3.3-70B-Instruct",
+    sourceUrl: "https://huggingface.co/meta-llama/Llama-3.3-70B-Instruct",
+    accessType: "open-weights",
+    weightsAvailable: true,
+    license: "Llama 3.3 Community License",
+    licenseType: "restrictive",
+    licenseIntelligence: { commercialUse: true, attributionRequired: true, redistributionAllowed: true, modificationAllowed: true, riskLevel: "medium" },
+    parameters: 70_000_000_000,
+    contextWindow: 128_000,
+    creators: [{ name: "Meta AI" }],
+    benchmarkScores: [score("mmlu-pro", 73.0, "open-llm-leaderboard"), score("gpqa", 44.5, "open-llm-leaderboard"), score("humaneval", 81.0, "open-llm-leaderboard"), score("math", 60.0, "open-llm-leaderboard"), score("ifeval", 84.5, "open-llm-leaderboard")],
+    compositeScore: 72, compositeRank: 9,
+    popularityScore: 88, qualityScore: 80, freshnessScore: 70,
+    shortDescription: "Meta's reliable workhorse instruct model with broad ecosystem support.",
+    tags: ["mid-tier", "open-weights", "workhorse"],
+    releasedAt: "2025-12-06",
+  }),
+  _model({
+    slug: "hf-microsoft-phi-4",
+    name: "Phi-4",
+    organization: "Microsoft",
+    sourcePlatform: "huggingface",
+    huggingfaceRepo: "microsoft/phi-4",
+    sourceUrl: "https://huggingface.co/microsoft/phi-4",
+    accessType: "open-source",
+    weightsAvailable: true,
+    license: "MIT",
+    licenseType: "permissive",
+    parameters: 14_000_000_000,
+    contextWindow: 16_000,
+    creators: [{ name: "Microsoft Research" }],
+    benchmarkScores: [score("mmlu-pro", 70.5, "open-llm-leaderboard"), score("gpqa", 41.0, "open-llm-leaderboard"), score("humaneval", 78.0, "open-llm-leaderboard"), score("math", 56.0, "open-llm-leaderboard"), score("ifeval", 78.0, "open-llm-leaderboard")],
+    compositeScore: 68, compositeRank: 11,
+    popularityScore: 82, qualityScore: 78, freshnessScore: 88,
+    shortDescription: "Microsoft's MIT-licensed 14B — punches above its weight on reasoning.",
+    tags: ["small", "open-source", "reasoning"],
+    releasedAt: "2025-12-12",
+  }),
+  _model({
+    slug: "hf-mistralai-mixtral-8x22b-instruct",
+    name: "Mixtral 8x22B Instruct",
+    organization: "Mistral AI",
+    sourcePlatform: "huggingface",
+    huggingfaceRepo: "mistralai/Mixtral-8x22B-Instruct-v0.1",
+    sourceUrl: "https://huggingface.co/mistralai/Mixtral-8x22B-Instruct-v0.1",
+    accessType: "open-weights",
+    weightsAvailable: true,
+    license: "Apache-2.0",
+    licenseType: "permissive",
+    parameters: 141_000_000_000,
+    activeParameters: 39_000_000_000,
+    contextWindow: 64_000,
+    creators: [{ name: "Mistral AI" }],
+    benchmarkScores: [score("mmlu-pro", 67.5, "open-llm-leaderboard"), score("gpqa", 38.5, "open-llm-leaderboard"), score("humaneval", 75.0, "open-llm-leaderboard"), score("math", 51.0, "open-llm-leaderboard"), score("ifeval", 73.0, "open-llm-leaderboard")],
+    compositeScore: 63, compositeRank: 13,
+    popularityScore: 75, qualityScore: 74, freshnessScore: 60,
+    shortDescription: "Apache-licensed MoE — workhorse for cost-sensitive production deployments.",
+    architecture: "moe-transformer",
+    tags: ["open-weights", "moe", "apache-2.0"],
+    releasedAt: "2025-04-17",
+  }),
+  // ---- Commercial-API mid-tier (cheap) ----
+  _model({
+    slug: "or-anthropic-claude-haiku-4-5",
+    name: "Claude Haiku 4.5",
+    organization: "Anthropic",
+    sourcePlatform: "anthropic",
+    sourceUrl: "https://www.anthropic.com/claude",
+    accessType: "commercial-api",
+    weightsAvailable: false,
+    license: "Anthropic Commercial",
+    licenseType: "proprietary",
+    licenseIntelligence: { commercialUse: true, attributionRequired: false, redistributionAllowed: false, modificationAllowed: false, riskLevel: "low" },
+    contextWindow: 200_000,
+    creators: [{ name: "Anthropic" }],
+    pricing: { inputPerMillionTokens: 1, outputPerMillionTokens: 5, cachedInputPerMillionTokens: 0.1, imagePerMillion: null, provider: "Anthropic", currency: "USD", freeTierAvailable: false },
+    benchmarkScores: [score("mmlu-pro", 75.0), score("gpqa", 47.0), score("humaneval", 84.5), score("math", 63.0), score("ifeval", 88.0)],
+    compositeScore: 74, compositeRank: 7,
+    popularityScore: 91, qualityScore: 84, freshnessScore: 92,
+    shortDescription: "Anthropic's fast tier — strongest \"small\" model on most benchmarks.",
+    tags: ["fast", "commercial-api"],
+    releasedAt: "2026-01-22",
+  }),
+  _model({
+    slug: "or-openai-gpt-5-mini",
+    name: "GPT-5 Mini",
+    organization: "OpenAI",
+    sourcePlatform: "openai",
+    sourceUrl: "https://platform.openai.com",
+    accessType: "commercial-api",
+    weightsAvailable: false,
+    license: "OpenAI Commercial",
+    licenseType: "proprietary",
+    licenseIntelligence: { commercialUse: true, attributionRequired: false, redistributionAllowed: false, modificationAllowed: false, riskLevel: "low" },
+    contextWindow: 400_000,
+    creators: [{ name: "OpenAI" }],
+    pricing: { inputPerMillionTokens: 0.5, outputPerMillionTokens: 1.5, cachedInputPerMillionTokens: 0.05, imagePerMillion: null, provider: "OpenAI", currency: "USD", freeTierAvailable: true, freeTierNotes: "Limited free tier via Playground." },
+    benchmarkScores: [score("mmlu-pro", 72.0), score("gpqa", 44.0), score("humaneval", 81.5), score("math", 59.0), score("ifeval", 85.0)],
+    compositeScore: 71, compositeRank: 10,
+    popularityScore: 86, qualityScore: 80, freshnessScore: 90,
+    shortDescription: "OpenAI's compact tier — most popular model in the cost-optimized bucket.",
+    tags: ["fast", "commercial-api", "cheap"],
+    releasedAt: "2026-02-04",
+  }),
+  // ---- Specialty / code ----
+  _model({
+    slug: "hf-deepseek-ai-deepseek-coder-v2-instruct",
+    name: "DeepSeek Coder V2",
+    organization: "DeepSeek",
+    sourcePlatform: "huggingface",
+    huggingfaceRepo: "deepseek-ai/DeepSeek-Coder-V2-Instruct",
+    sourceUrl: "https://huggingface.co/deepseek-ai/DeepSeek-Coder-V2-Instruct",
+    accessType: "open-weights",
+    weightsAvailable: true,
+    license: "DeepSeek License",
+    licenseType: "permissive",
+    parameters: 236_000_000_000,
+    activeParameters: 21_000_000_000,
+    contextWindow: 128_000,
+    creators: [{ name: "DeepSeek AI" }],
+    benchmarkScores: [score("humaneval", 90.2, "open-llm-leaderboard"), score("livecodebench", 55.0, "open-llm-leaderboard"), score("swe-bench-verified", 22.8, "open-llm-leaderboard"), score("mmlu-pro", 70.0, "open-llm-leaderboard")],
+    compositeScore: 66, compositeRank: 12,
+    popularityScore: 84, qualityScore: 86, freshnessScore: 76,
+    shortDescription: "Code-specialist MoE — leads open models on SWE-Bench and LiveCodeBench.",
+    architecture: "moe-transformer",
+    tags: ["code", "open-weights", "moe"],
+    releasedAt: "2025-09-04",
+  }),
+  _model({
+    slug: "hf-stabilityai-stable-diffusion-3-5-large",
+    name: "Stable Diffusion 3.5 Large",
+    organization: "Stability AI",
+    sourcePlatform: "huggingface",
+    huggingfaceRepo: "stabilityai/stable-diffusion-3.5-large",
+    sourceUrl: "https://huggingface.co/stabilityai/stable-diffusion-3.5-large",
+    accessType: "open-weights",
+    weightsAvailable: true,
+    license: "Stability AI Community License",
+    licenseType: "restrictive",
+    licenseIntelligence: { commercialUse: true, attributionRequired: true, redistributionAllowed: true, modificationAllowed: true, riskLevel: "medium", notes: "Free for under $1M ARR; commercial license required above." },
+    parameters: 8_000_000_000,
+    creators: [{ name: "Stability AI" }],
+    benchmarkScores: [],
+    compositeScore: 0, compositeRank: undefined,
+    popularityScore: 76, qualityScore: 78, freshnessScore: 82,
+    shortDescription: "Open-weights text-to-image generator — the workhorse for creative ML.",
+    modalitiesInput: ["text"],
+    modalitiesOutput: ["image"],
+    tags: ["image-generation", "open-weights"],
+    releasedAt: "2025-10-22",
+  }),
+  // ---- Free-tier highlight ----
+  _model({
+    slug: "or-google-gemini-2-5-flash-free",
+    name: "Gemini 2.5 Flash (free tier)",
+    organization: "Google",
+    sourcePlatform: "openrouter",
+    sourceUrl: "https://openrouter.ai/models/google/gemini-2.5-flash",
+    accessType: "commercial-api",
+    weightsAvailable: false,
+    license: "Google Commercial",
+    licenseType: "proprietary",
+    licenseIntelligence: { commercialUse: true, attributionRequired: false, redistributionAllowed: false, modificationAllowed: false, riskLevel: "low" },
+    contextWindow: 1_000_000,
+    creators: [{ name: "Google DeepMind" }],
+    pricing: { inputPerMillionTokens: 0, outputPerMillionTokens: 0, cachedInputPerMillionTokens: 0, imagePerMillion: null, provider: "OpenRouter (Google)", currency: "USD", freeTierAvailable: true, freeTierNotes: "Free via OpenRouter with daily-quota rate limits." },
+    benchmarkScores: [score("mmlu-pro", 70.0), score("gpqa", 40.0), score("humaneval", 78.0)],
+    compositeScore: 64,
+    popularityScore: 88, qualityScore: 70, freshnessScore: 90,
+    shortDescription: "Free via OpenRouter — popular zero-cost choice for prototyping.",
+    tags: ["free", "commercial-api"],
+    releasedAt: "2026-01-30",
+  }),
+  // ---- Multilingual / closed-weights ----
+  _model({
+    slug: "or-mistralai-mistral-medium-3",
+    name: "Mistral Medium 3",
+    organization: "Mistral AI",
+    sourcePlatform: "mistral",
+    sourceUrl: "https://docs.mistral.ai",
+    accessType: "closed-weights",
+    weightsAvailable: false,
+    license: "Mistral Commercial",
+    licenseType: "proprietary",
+    licenseIntelligence: { commercialUse: true, attributionRequired: false, redistributionAllowed: false, modificationAllowed: false, riskLevel: "low" },
+    contextWindow: 128_000,
+    creators: [{ name: "Mistral AI" }],
+    pricing: { inputPerMillionTokens: 2.7, outputPerMillionTokens: 8.1, cachedInputPerMillionTokens: 0.5, imagePerMillion: null, provider: "Mistral", currency: "USD", freeTierAvailable: false },
+    benchmarkScores: [score("mmlu-pro", 78.5), score("gpqa", 49.0), score("humaneval", 85.0), score("math", 67.0), score("ifeval", 86.5)],
+    compositeScore: 77,
+    popularityScore: 70, qualityScore: 82, freshnessScore: 78,
+    shortDescription: "European-aligned closed-weights model — strong on multilingual reasoning.",
+    languages: ["en", "fr", "de", "es", "it", "nl", "pl"],
+    tags: ["closed-weights", "multilingual"],
+    releasedAt: "2026-02-01",
+  }),
+]
+
+function _matchModel(m: Model, filters?: import("./types").ModelFilters): boolean {
+  if (!filters) return true
+  if (filters.accessType?.length && !filters.accessType.includes(m.accessType)) return false
+  if (filters.organization?.length && (!m.organization || !filters.organization.includes(m.organization))) return false
+  if (filters.sourcePlatform?.length && !filters.sourcePlatform.includes(m.sourcePlatform)) return false
+  if (filters.licenseType?.length && !filters.licenseType.includes(m.licenseType)) return false
+  if (filters.minParameters !== undefined && (m.parameters ?? 0) < filters.minParameters) return false
+  if (filters.maxParameters !== undefined && (m.parameters ?? 0) > filters.maxParameters) return false
+  if (filters.commercialUseOnly && m.commercialUseAllowed === false) return false
+  if (filters.freeTierOnly && !(m.pricing?.freeTierAvailable ?? false)) return false
+  if (filters.minCompositeScore !== undefined && (m.compositeScore ?? 0) < filters.minCompositeScore) return false
+  if (filters.modality?.length && !filters.modality.some((mod) => m.modalitiesInput.includes(mod) || m.modalitiesOutput.includes(mod))) return false
+  if (filters.search) {
+    const q = filters.search.toLowerCase()
+    const hay = `${m.name} ${m.shortDescription} ${m.organization ?? ""} ${m.tags.join(" ")}`.toLowerCase()
+    if (!hay.includes(q)) return false
   }
   return true
 }
 
-export function getCollections(filters?: CollectionFilters): Collection[] {
-  if (!filters || Object.keys(filters).length === 0) return collections.slice()
-  return collections.filter((c) => _matchesFilters(c, filters))
+export function listModels(
+  filters?: import("./types").ModelFilters
+): { items: Model[]; total: number } {
+  const items = models.filter((m) => _matchModel(m, filters))
+  return { items, total: items.length }
 }
 
-export function getCollectionBySlug(slug: string): Collection | null {
-  return collections.find((c) => c.slug === slug) ?? null
+export function getModelBySlug(slug: string): Model | null {
+  return models.find((m) => m.slug === slug) ?? null
 }
 
-export function getCollectionsByCurator(
-  curatorId: string,
-  excludeSlug?: string
-): Collection[] {
-  return collections.filter(
-    (c) => c.curator.id === curatorId && c.slug !== excludeSlug
+export function getRelatedModels(slug: string, limit = 6): Model[] {
+  const target = getModelBySlug(slug)
+  if (!target) return []
+  return models
+    .filter((m) => m.slug !== slug)
+    .map((m) => {
+      let score = 0
+      if (m.organization === target.organization) score += 3
+      if (m.accessType === target.accessType) score += 2
+      if (m.licenseType === target.licenseType) score += 1
+      if (target.parameters && m.parameters) {
+        const ratio = Math.min(target.parameters, m.parameters) / Math.max(target.parameters, m.parameters)
+        if (ratio > 0.5) score += 1
+      }
+      return { m, score }
+    })
+    .sort((a, b) => b.score - a.score || (b.m.compositeScore ?? 0) - (a.m.compositeScore ?? 0))
+    .slice(0, limit)
+    .map(({ m }) => m)
+}
+
+export function getTrainingDatasetsForModel(slug: string): Dataset[] {
+  const model = getModelBySlug(slug)
+  if (!model) return []
+  const slugs = new Set([...model.trainedOnDatasetSlugs, ...model.finetunedOnDatasetSlugs])
+  return datasets.filter((d) => slugs.has(d.slug))
+}
+
+export function getLeaderboard(
+  benchmark: BenchmarkScore["benchmark"],
+  limit = 25,
+  accessType?: import("./types").ModelAccessType[]
+): import("./types").LeaderboardEntry[] {
+  const candidates = models.filter(
+    (m) => (!accessType?.length || accessType.includes(m.accessType))
   )
+  const rows = candidates
+    .map((m) => ({ m, score: m.benchmarkScores.find((s) => s.benchmark === benchmark) }))
+    .filter(
+      (r): r is { m: Model; score: BenchmarkScore } => r.score !== undefined
+    )
+    .sort((a, b) => b.score.score - a.score.score)
+    .slice(0, limit)
+  return rows.map((r, i) => ({
+    rank: i + 1,
+    model: r.m,
+    score: r.score.score,
+    scoreFormat: r.score.scoreFormat,
+  }))
 }
 
-export interface CollectionFacetOptions {
-  /** Distinct ``facets.function`` values across the corpus. */
-  functions: string[]
-  /** Distinct ``facets.industry`` values across the corpus. */
-  industries: string[]
-  /** Static list — the "freshness" axis only has one knob today. */
-  freshness: string[]
-}
-
-export function getCollectionFacets(): CollectionFacetOptions {
-  const functions = new Set<string>()
-  const industries = new Set<string>()
-  for (const c of collections) {
-    if (c.facets?.function) functions.add(c.facets.function)
-    if (c.facets?.industry) industries.add(c.facets.industry)
+export function getModelStats(): import("./types").ModelStats {
+  const byAccessType: Record<string, number> = {}
+  const byOrganization: Record<string, number> = {}
+  for (const m of models) {
+    byAccessType[m.accessType] = (byAccessType[m.accessType] ?? 0) + 1
+    if (m.organization)
+      byOrganization[m.organization] = (byOrganization[m.organization] ?? 0) + 1
   }
+  const benchKeys: BenchmarkScore["benchmark"][] = ["mmlu-pro", "gpqa", "humaneval", "math", "ifeval"]
+  const topBenchmarks = benchKeys.map((b) => {
+    const scores = models
+      .map((m) => m.benchmarkScores.find((s) => s.benchmark === b)?.score)
+      .filter((s): s is number => s !== undefined)
+      .sort((a, b2) => b2 - a)
+    const median = scores.length === 0 ? 0 : scores[Math.floor(scores.length / 2)]
+    return { benchmark: b, medianScore: median, topScore: scores[0] ?? 0 }
+  })
   return {
-    functions: Array.from(functions).sort(),
-    industries: Array.from(industries).sort(),
-    freshness: ["recently-updated"],
+    totalModels: models.length,
+    byAccessType,
+    byOrganization,
+    topBenchmarks,
+    lastUpdatedAt: _now,
   }
+}
+
+export function compareModels(slugs: string[]): Model[] {
+  return slugs.map((s) => getModelBySlug(s)).filter((m): m is Model => m !== null)
 }

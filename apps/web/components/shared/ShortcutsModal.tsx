@@ -29,7 +29,7 @@ const GROUPS: ShortcutGroup[] = [
       { keys: ["g", "h"], description: "Go to home" },
       { keys: ["g", "s"], description: "Go to search" },
       { keys: ["g", "e"], description: "Go to explore" },
-      { keys: ["g", "c"], description: "Go to collections" },
+      { keys: ["g", "m"], description: "Go to models" },
     ],
   },
   {

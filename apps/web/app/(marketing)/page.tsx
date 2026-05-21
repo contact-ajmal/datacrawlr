@@ -6,23 +6,25 @@ import { Hero } from "@/components/marketing/Hero"
 import { HomeCTA } from "@/components/marketing/HomeCTA"
 import { SectionFade } from "@/components/marketing/SectionFade"
 import { StatsStrip } from "@/components/marketing/StatsStrip"
+import { TopModelsRail } from "@/components/marketing/TopModelsRail"
 import { TrendingRail } from "@/components/marketing/TrendingRail"
 import {
   getDatasets,
   getRecentlyUpdated,
   getStats,
   getTrendingDatasets,
+  listModels,
 } from "@/lib/data"
 
 export const metadata: Metadata = {
   title: { absolute: "Datacrawlr — The dataset intelligence layer" },
   description:
-    "Semantic search across HuggingFace, Kaggle, GitHub, and research papers — with AI summaries that tell you what to actually use.",
+    "Semantic search across every dataset and model in open ML — with AI summaries that tell you what to actually use.",
   alternates: { canonical: "/" },
   openGraph: {
     title: "Datacrawlr — The dataset intelligence layer",
     description:
-      "Semantic search across HuggingFace, Kaggle, GitHub, and research papers — with AI summaries that tell you what to actually use.",
+      "Semantic search across every dataset and model in open ML — with AI summaries that tell you what to actually use.",
     type: "website",
     url: "/",
   },
@@ -31,12 +33,17 @@ export const metadata: Metadata = {
 export default async function Home() {
   // Each rail degrades to an empty array if the backend can't be reached
   // (e.g. CI build with the API down) instead of blowing up the page.
-  const [trending, recentlyUpdated, pool, stats] = await Promise.all([
+  const [trending, recentlyUpdated, pool, stats, modelList] = await Promise.all([
     getTrendingDatasets(8).catch(() => []),
     getRecentlyUpdated(3).catch(() => []),
     getDatasets(100).catch(() => []),
     getStats().catch(() => null),
+    listModels().catch(() => ({ items: [], total: 0 })),
   ])
+  const topModels = modelList.items
+    .slice()
+    .sort((a, b) => (b.compositeScore ?? 0) - (a.compositeScore ?? 0))
+    .slice(0, 4)
   const underrated = pool
     .filter((d) => d.quality > 70 && d.popularity < 40)
     .slice(0, 3)
@@ -57,6 +64,9 @@ export default async function Home() {
       </SectionFade>
       <SectionFade>
         <TrendingRail datasets={trending} />
+      </SectionFade>
+      <SectionFade>
+        <TopModelsRail models={topModels} />
       </SectionFade>
       <SectionFade>
         <DiscoverySection

@@ -96,8 +96,8 @@ export function Hero() {
           transition={{ duration: 0.5, delay: 0.5, ease: "easeOut" }}
           className="text-secondary text-lead mx-auto mt-6 max-w-2xl"
         >
-          Semantic search across HuggingFace, Kaggle, GitHub, and research papers
-          — with AI summaries that tell you what to actually use.
+          Semantic search across every dataset and model in open ML — with AI
+          summaries that tell you what to actually use.
         </motion.p>
 
         <motion.div

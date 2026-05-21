@@ -28,7 +28,7 @@ import { cn } from "@/lib/utils"
 
 const NAV_LINKS: { label: string; href: string }[] = [
   { label: "Explore", href: "/explore" },
-  { label: "Collections", href: "/collections" },
+  { label: "Models", href: "/models" },
   { label: "About", href: "/about" },
 ]
 

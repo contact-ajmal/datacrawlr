@@ -11,8 +11,9 @@
 // mock variants resolve synchronously, the API variants over the network — so
 // callers can `await` uniformly.
 //
-// Collections / curators are mock-only today; the API surface for those will
-// come later. They're re-exported as-is.
+// Models are wired in as of M2.x — the helpers throw on a missing backend
+// and we fall through to the mock fixtures so the UI keeps working while
+// the /v1/models endpoints catch up.
 // ----------------------------------------------------------------------------
 
 import * as api from "./api-client"
@@ -24,13 +25,18 @@ import type {
   SourceSummary,
 } from "./api-client"
 import type {
-  Collection,
+  BenchmarkName,
   Dataset,
   DatasetSuggestion,
   DomainStat,
   GraphEdge,
   GraphNode,
+  LeaderboardEntry,
   Modality,
+  Model,
+  ModelAccessType,
+  ModelFilters,
+  ModelStats,
   SearchFilters,
   SearchResponse,
 } from "./types"
@@ -262,81 +268,92 @@ export async function getStats(): Promise<PublicStats | null> {
 }
 
 // --------------------------------------------------------------------------
-// Collections + curators — backed by the live API as of Phase 7.x.
-// The `useMock` toggle still routes through the fixtures so the UI works
-// without a backend (and we don't lose the marketing-page snapshots used
-// in screenshots).
+// Models — scaffolded in M2.x.
+//
+// The backend's /v1/models endpoints aren't live yet. Each wrapper tries
+// the API first and falls through to the mock fixtures on failure so the
+// new pages can be built against realistic data immediately.
 // --------------------------------------------------------------------------
 
-export interface CollectionListFilters {
-  function?: string
-  industry?: string
-  audience?: string
-  freshness?: string
-}
-
-export async function getCollections(
-  filters?: CollectionListFilters
-): Promise<Collection[]> {
-  if (useMock) return mock.getCollections(filters)
-  // The backend's collections endpoint isn't always available (the
-  // collections table migration is still pending), so we fall back to
-  // the curated mock corpus rather than serving an empty grid. The rest
-  // of the site keeps talking to the live API as normal.
+export async function listModels(
+  filters?: ModelFilters
+): Promise<{ items: Model[]; total: number }> {
+  if (useMock) return mock.listModels(filters)
   try {
-    const rows = await api.getCollections(filters)
-    return rows.length > 0 ? rows : mock.getCollections(filters)
+    const out = await api.listModels(filters)
+    return out.total > 0 ? out : mock.listModels(filters)
   } catch {
-    return mock.getCollections(filters)
+    return mock.listModels(filters)
   }
 }
 
-export async function getCollectionBySlug(
+export async function getModelBySlug(slug: string): Promise<Model | null> {
+  if (useMock) return mock.getModelBySlug(slug)
+  try {
+    const live = await api.getModelBySlug(slug)
+    return live ?? mock.getModelBySlug(slug)
+  } catch {
+    return mock.getModelBySlug(slug)
+  }
+}
+
+export async function getRelatedModels(
+  slug: string,
+  limit = 6
+): Promise<Model[]> {
+  if (useMock) return mock.getRelatedModels(slug, limit)
+  try {
+    const rows = await api.getRelatedModels(slug, limit)
+    return rows.length > 0 ? rows : mock.getRelatedModels(slug, limit)
+  } catch {
+    return mock.getRelatedModels(slug, limit)
+  }
+}
+
+export async function getTrainingDatasetsForModel(
   slug: string
-): Promise<Collection | null> {
-  if (useMock) return mock.getCollectionBySlug(slug)
+): Promise<Dataset[]> {
+  if (useMock) return mock.getTrainingDatasetsForModel(slug)
   try {
-    const row = await api.getCollectionBySlug(slug)
-    return row ?? mock.getCollectionBySlug(slug)
+    const rows = await api.getTrainingDatasetsForModel(slug)
+    return rows.length > 0 ? rows : mock.getTrainingDatasetsForModel(slug)
   } catch {
-    return mock.getCollectionBySlug(slug)
+    return mock.getTrainingDatasetsForModel(slug)
   }
 }
 
-export async function getCollectionsByCurator(
-  curatorId: string,
-  excludeSlug?: string
-): Promise<Collection[]> {
-  if (useMock) return mock.getCollectionsByCurator(curatorId, excludeSlug)
+export async function getLeaderboard(
+  benchmark: BenchmarkName,
+  limit = 25,
+  accessType?: ModelAccessType[]
+): Promise<LeaderboardEntry[]> {
+  if (useMock) return mock.getLeaderboard(benchmark, limit, accessType)
   try {
-    const rows = await api.getCollectionsByCurator(curatorId, excludeSlug)
+    const rows = await api.getLeaderboard(benchmark, limit, accessType)
     return rows.length > 0
       ? rows
-      : mock.getCollectionsByCurator(curatorId, excludeSlug)
+      : mock.getLeaderboard(benchmark, limit, accessType)
   } catch {
-    return mock.getCollectionsByCurator(curatorId, excludeSlug)
+    return mock.getLeaderboard(benchmark, limit, accessType)
   }
 }
 
-export interface CollectionFacetOptions {
-  functions: string[]
-  industries: string[]
-  freshness: string[]
-}
-
-export async function getCollectionFacets(): Promise<CollectionFacetOptions> {
-  if (useMock) return mock.getCollectionFacets()
+export async function getModelStats(): Promise<ModelStats | null> {
+  if (useMock) return mock.getModelStats()
   try {
-    const facets = await api.getCollectionFacets()
-    const hasAny =
-      facets.functions.length + facets.industries.length + facets.freshness.length > 0
-    return hasAny ? facets : mock.getCollectionFacets()
+    const live = await api.getModelStats()
+    return live ?? mock.getModelStats()
   } catch {
-    return mock.getCollectionFacets()
+    return mock.getModelStats()
   }
 }
 
-// Legacy synchronous exports — only used by mock-driven surfaces.
-// Server components hitting the live API should call `await getCollections()`
-// instead so the per-request cache + revalidation kick in.
-export { collections, curators } from "./mock-data"
+export async function compareModels(slugs: string[]): Promise<Model[]> {
+  if (useMock) return mock.compareModels(slugs)
+  try {
+    const rows = await api.compareModels(slugs)
+    return rows.length > 0 ? rows : mock.compareModels(slugs)
+  } catch {
+    return mock.compareModels(slugs)
+  }
+}

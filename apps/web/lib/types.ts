@@ -125,46 +125,176 @@ export interface SearchResponse {
   pageSize: number
 }
 
-export interface Curator {
-  id: string
+// --------------------------------------------------------------------------
+// Models — added in M2.x.
+// Mirrors the backend's canonical Model schema; the wire format uses
+// camelCase aliases so these field names match the JSON 1:1.
+// --------------------------------------------------------------------------
+
+export interface Creator {
   name: string
-  avatar?: string
-  bio: string
+  affiliation?: string
+  orcid?: string
 }
 
-export interface CollectionFacets {
-  /** What the collection is for — fine-tuning, evaluation, benchmarking, etc. */
-  function?: string
-  /** Domain the collection serves — healthcare, finance, retail, climate, etc. */
-  industry?: string
-  /** Who the collection is aimed at — ml-engineers, researchers, data-scientists. */
-  audience?: string
+export type LicenseType =
+  | "permissive"
+  | "copyleft"
+  | "non_commercial"
+  | "restrictive"
+  | "proprietary"
+  | "public_domain"
+  | "unknown"
+
+export interface LicenseIntelligence {
+  commercialUse?: boolean | null
+  attributionRequired?: boolean | null
+  redistributionAllowed?: boolean | null
+  modificationAllowed?: boolean | null
+  /** "low" | "medium" | "high" | "unknown" */
+  riskLevel: string
+  notes?: string | null
 }
 
-export interface Collection {
-  id: string
+export type ModelAccessType =
+  | "open-weights"
+  | "open-source"
+  | "commercial-api"
+  | "closed-weights"
+
+export type BenchmarkName =
+  | "mmlu-pro"
+  | "gpqa"
+  | "humaneval"
+  | "math"
+  | "ifeval"
+  | "musr"
+  | "bfcl"
+  | "arena-elo"
+  | "mmlu"
+  | "aime"
+  | "swe-bench-verified"
+  | "livecodebench"
+
+export type BenchmarkSource =
+  | "open-llm-leaderboard"
+  | "artificial-analysis"
+  | "lmsys-arena"
+  | "vendor-reported"
+  | "paper-reported"
+  | "other"
+
+export type ModelSourcePlatform =
+  | "huggingface"
+  | "openrouter"
+  | "anthropic"
+  | "openai"
+  | "google"
+  | "meta"
+  | "mistral"
+  | "deepseek"
+  | "qwen"
+  | "other"
+
+export interface ModelPricing {
+  inputPerMillionTokens: number | null
+  outputPerMillionTokens: number | null
+  cachedInputPerMillionTokens: number | null
+  imagePerMillion: number | null
+  provider: string
+  currency: string
+  freeTierAvailable: boolean
+  freeTierNotes?: string
+}
+
+export interface BenchmarkScore {
+  benchmark: BenchmarkName
+  score: number
+  scoreFormat: string
+  rank?: number
+  measuredAt: string
+  source: BenchmarkSource
+  notes?: string
+}
+
+export interface Model {
+  modelId: string
   slug: string
-  title: string
-  /** 1-line tagline shown on the card. */
-  description: string
-  /** Optional markdown body shown on the detail page. */
+  name: string
+  shortDescription: string
   longDescription?: string
-  /** Optional CSS gradient override; falls back to gradientForId(slug). */
-  coverGradient?: string
-  curator: Curator
-  /** Legacy display tag — kept so existing detail pages keep working. */
-  tag: string
-  facets?: CollectionFacets
-  datasetSlugs: string[]
-  /** Optional per-dataset curator note. The slug here must appear in
-   *  `datasetSlugs`; missing entries fall back to slug-only rendering. */
-  datasetEntries?: { slug: string; note?: string }[]
-  /** Markdown body the curator writes about the picks. */
-  curatorNote?: string
-  /** Legacy alias for `curatorNote`. */
-  note: string
-  createdAt: string
-  updatedAt: string
+  sourcePlatform: ModelSourcePlatform
+  sourceUrl: string
+  huggingfaceRepo?: string
+  paperUrl?: string
+  blogUrl?: string
+  architecture?: string
+  parameters?: number
+  activeParameters?: number
+  contextWindow?: number
+  maxOutputTokens?: number
+  modalitiesInput: Modality[]
+  modalitiesOutput: Modality[]
+  languages: string[]
+  creators: Creator[]
+  organization?: string
+  baseModel?: string
+  trainedOnDatasetSlugs: string[]
+  finetunedOnDatasetSlugs: string[]
+  releasedAt?: string
+  lastUpdated?: string
+  accessType: ModelAccessType
+  license?: string
+  licenseType: LicenseType
+  licenseIntelligence: LicenseIntelligence
+  commercialUseAllowed?: boolean
+  weightsAvailable: boolean
+  weightsUrl?: string
+  pricing?: ModelPricing
+  benchmarkScores: BenchmarkScore[]
+  compositeScore?: number
+  compositeRank?: number
+  downloadsCount?: number
+  likesCount?: number
+  popularityScore: number
+  qualityScore: number
+  freshnessScore: number
+  aiSummary?: string
+  aiInsights: string[]
+  warnings: Warning[]
+  tags: string[]
+  indexedAt: string
+  lastSeenAt: string
+}
+
+export interface ModelFilters {
+  accessType?: ModelAccessType[]
+  organization?: string[]
+  sourcePlatform?: ModelSourcePlatform[]
+  minParameters?: number
+  maxParameters?: number
+  licenseType?: LicenseType[]
+  commercialUseOnly?: boolean
+  freeTierOnly?: boolean
+  modality?: Modality[]
+  minCompositeScore?: number
+  search?: string
+}
+
+export interface LeaderboardEntry {
+  rank: number
+  model: Model
+  score: number
+  scoreFormat: string
+  rankDelta?: number
+}
+
+export interface ModelStats {
+  totalModels: number
+  byAccessType: Record<string, number>
+  byOrganization: Record<string, number>
+  topBenchmarks: { benchmark: BenchmarkName; medianScore: number; topScore: number }[]
+  lastUpdatedAt: string | null
 }
 
 export interface DatasetSuggestion {

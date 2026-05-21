@@ -5,7 +5,7 @@ import { Wordmark } from "@/components/brand/Wordmark"
 const PRODUCT_LINKS = [
   { label: "Search", href: "/search" },
   { label: "Explore", href: "/explore" },
-  { label: "Collections", href: "/collections" },
+  { label: "Models", href: "/models" },
   { label: "Compare", href: "/compare" },
 ]
 

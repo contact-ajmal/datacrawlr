@@ -13,6 +13,7 @@ import {
   Moon,
   Search,
   Sun,
+  Trophy,
 } from "lucide-react"
 import { useTheme } from "next-themes"
 
@@ -174,12 +175,20 @@ export function CommandPalette() {
                   <span>Open Explore</span>
                 </CommandItem>
                 <CommandItem
-                  value="browse-collections"
-                  onSelect={() => navigate("/collections")}
+                  value="browse-models"
+                  onSelect={() => navigate("/models")}
                   className="data-[selected=true]:bg-elevated text-primary"
                 >
                   <Layers className="text-accent size-4" />
-                  <span>Browse Collections</span>
+                  <span>Browse Models</span>
+                </CommandItem>
+                <CommandItem
+                  value="open-leaderboard"
+                  onSelect={() => navigate("/models?sort=composite_score")}
+                  className="data-[selected=true]:bg-elevated text-primary"
+                >
+                  <Trophy className="text-accent size-4" />
+                  <span>Open Leaderboard</span>
                 </CommandItem>
                 <CommandItem
                   value="toggle-theme"

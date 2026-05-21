@@ -119,6 +119,14 @@ function WhatItIs() {
           regardless of which source it came from.
         </Prose>
         <Prose>
+          We index two kinds of things: datasets and models. The dataset
+          side maps what data exists; the model side maps what&apos;s been
+          trained on it. Together they give you the full picture for any
+          ML decision — pick the right training corpus, then see every
+          model that&apos;s been trained on it, with benchmark scores and
+          license terms side by side.
+        </Prose>
+        <Prose>
           Datacrawlr is{" "}
           <strong className="text-primary">not</strong> a hosting service,
           not a scraper, and not a CDN. We never download or redistribute
@@ -300,6 +308,22 @@ const SOURCES: SourceLink[] = [
     href: "https://schema.org/Dataset",
     description:
       "Structured metadata published as schema.org Dataset markup and DCAT feeds — institutional and long-tail sources.",
+  },
+  {
+    icon: Brain,
+    name: "HuggingFace Models",
+    domain: "huggingface.co/models",
+    href: "https://huggingface.co/models",
+    description:
+      "Largest open registry of model weights — checkpoints, configs, and benchmark scores for the open-weights ecosystem.",
+  },
+  {
+    icon: Plug,
+    name: "OpenRouter",
+    domain: "openrouter.ai",
+    href: "https://openrouter.ai",
+    description:
+      "Unified pricing + provider catalog for commercial-API models; the canonical source for context-window and per-token costs.",
   },
 ]
 

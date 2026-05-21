@@ -21,8 +21,6 @@
 import { cache } from "react"
 
 import type {
-  Collection,
-  Curator,
   Dataset,
   DatasetSuggestion,
   DomainStat,
@@ -365,126 +363,108 @@ export const getDomainStats = cache(async (): Promise<DomainStat[]> => {
 })
 
 // --------------------------------------------------------------------------
-// Collections + curators
+// Models
 //
-// The backend response embeds the curator + hydrated datasets, plus a
-// flat `datasetSlugs` list for legacy callers. We pass the shape through
-// largely as-is; the canonical TS types diverged slightly (no
-// `datasetSlugs` field), so we trim that here.
+// The backend's /v1/models surface is being scaffolded alongside this
+// frontend. Until it lands the helpers below throw on a 404, which the
+// data-layer wrappers catch and fall through to the mock fixtures for.
 // --------------------------------------------------------------------------
 
-interface ApiCollection extends Omit<Collection, "curator" | "datasetSlugs"> {
-  curator: Curator
-  datasetSlugs: string[]
-  datasets: Dataset[]
-}
+const MODEL_REVALIDATE = REVALIDATE.list
 
-function fromApiCollection(c: ApiCollection): Collection {
-  return {
-    id: c.id,
-    slug: c.slug,
-    title: c.title,
-    description: c.description,
-    longDescription: c.longDescription,
-    coverGradient: c.coverGradient,
-    curator: c.curator,
-    tag: c.tag,
-    facets: c.facets,
-    datasetSlugs: c.datasetSlugs ?? c.datasets.map((d) => d.slug),
-    curatorNote: c.curatorNote,
-    createdAt: c.createdAt,
-    updatedAt: c.updatedAt,
-    note: c.note,
-  }
-}
-
-export interface CollectionListFilters {
-  function?: string
-  industry?: string
-  audience?: string
-  freshness?: string
-}
-
-const _COLLECTION_RECENT_DAYS = 30
-
-function _matchesCollectionFilters(
-  c: Collection,
-  f: CollectionListFilters
-): boolean {
-  if (f.function && c.facets?.function !== f.function) return false
-  if (f.industry && c.facets?.industry !== f.industry) return false
-  if (f.audience && c.facets?.audience !== f.audience) return false
-  if (f.freshness === "recently-updated") {
-    const ageMs = Date.now() - +new Date(c.updatedAt)
-    if (ageMs > _COLLECTION_RECENT_DAYS * 24 * 60 * 60 * 1000) return false
-  }
-  return true
-}
-
-// The backend currently returns the full collection list; we filter
-// client-side here so the page can ship before /v1/collections grows
-// query params. When the backend lands real filtering we swap this
-// helper to push the filter into the URL.
-export const getCollections = cache(
-  async (filters?: CollectionListFilters): Promise<Collection[]> => {
-    const data = await apiFetch<ApiCollection[]>(
-      `/collections/`,
-      REVALIDATE.collection
-    )
-    const all = (data ?? []).map(fromApiCollection)
-    if (!filters || Object.keys(filters).length === 0) return all
-    return all.filter((c) => _matchesCollectionFilters(c, filters))
-  }
-)
-
-export interface CollectionFacetOptions {
-  functions: string[]
-  industries: string[]
-  freshness: string[]
-}
-
-// Derives facet options from the full collection list. Backend doesn't
-// have a dedicated /facets endpoint for collections yet, but the list
-// is small enough that this is fine.
-export const getCollectionFacets = cache(
-  async (): Promise<CollectionFacetOptions> => {
-    const all = await getCollections()
-    const functions = new Set<string>()
-    const industries = new Set<string>()
-    for (const c of all) {
-      if (c.facets?.function) functions.add(c.facets.function)
-      if (c.facets?.industry) industries.add(c.facets.industry)
-    }
-    return {
-      functions: Array.from(functions).sort(),
-      industries: Array.from(industries).sort(),
-      freshness: ["recently-updated"],
-    }
-  }
-)
-
-export const getCollectionBySlug = cache(
-  async (slug: string): Promise<Collection | null> => {
-    const data = await apiFetch<ApiCollection>(
-      `/collections/${encodeURIComponent(slug)}`,
-      REVALIDATE.collection
-    )
-    return data ? fromApiCollection(data) : null
-  }
-)
-
-export const getCollectionsByCurator = cache(
-  async (curatorId: string, excludeSlug?: string): Promise<Collection[]> => {
-    // The backend addresses curators by slug; the frontend mock model
-    // uses an opaque id. We pass whatever the caller provides through —
-    // when seeded from `seed_collections`, the curator slug is what
-    // ends up rendered as `id` in CuratorResponse, so the two coincide.
+export const listModels = cache(
+  async (
+    filters?: import("./types").ModelFilters
+  ): Promise<{ items: import("./types").Model[]; total: number }> => {
     const params = new URLSearchParams()
-    if (excludeSlug) params.set("excludeSlug", excludeSlug)
-    const data = await apiFetch<ApiCollection[]>(
-      `/curators/${encodeURIComponent(curatorId)}/collections?${params}`,
-      REVALIDATE.collection
-    )
-    return (data ?? []).map(fromApiCollection)
+    filters?.accessType?.forEach((v) => params.append("accessType", v))
+    filters?.organization?.forEach((v) => params.append("organization", v))
+    filters?.sourcePlatform?.forEach((v) => params.append("sourcePlatform", v))
+    filters?.licenseType?.forEach((v) => params.append("licenseType", v))
+    filters?.modality?.forEach((v) => params.append("modality", v))
+    if (filters?.minParameters !== undefined)
+      params.set("minParameters", String(filters.minParameters))
+    if (filters?.maxParameters !== undefined)
+      params.set("maxParameters", String(filters.maxParameters))
+    if (filters?.commercialUseOnly) params.set("commercialUseOnly", "true")
+    if (filters?.freeTierOnly) params.set("freeTierOnly", "true")
+    if (filters?.minCompositeScore !== undefined)
+      params.set("minCompositeScore", String(filters.minCompositeScore))
+    if (filters?.search) params.set("search", filters.search)
+    const qs = params.toString()
+    const data = await apiFetch<{
+      items: import("./types").Model[]
+      total: number
+    }>(`/models/${qs ? `?${qs}` : ""}`, MODEL_REVALIDATE)
+    return data ?? { items: [], total: 0 }
   }
 )
+
+export const getModelBySlug = cache(
+  async (slug: string): Promise<import("./types").Model | null> => {
+    return apiFetch<import("./types").Model>(
+      `/models/${encodeURIComponent(slug)}`,
+      MODEL_REVALIDATE
+    )
+  }
+)
+
+export const getRelatedModels = cache(
+  async (slug: string, limit = 6): Promise<import("./types").Model[]> => {
+    const data = await apiFetch<{ items: import("./types").Model[] }>(
+      `/models/${encodeURIComponent(slug)}/related?limit=${limit}`,
+      MODEL_REVALIDATE
+    )
+    return data?.items ?? []
+  }
+)
+
+export const getTrainingDatasetsForModel = cache(
+  async (slug: string): Promise<Dataset[]> => {
+    const data = await apiFetch<{ items: Dataset[] }>(
+      `/models/${encodeURIComponent(slug)}/training-datasets`,
+      MODEL_REVALIDATE
+    )
+    return data?.items ?? []
+  }
+)
+
+export const getLeaderboard = cache(
+  async (
+    benchmark: import("./types").BenchmarkName,
+    limit = 25,
+    accessType?: import("./types").ModelAccessType[]
+  ): Promise<import("./types").LeaderboardEntry[]> => {
+    const params = new URLSearchParams({
+      benchmark,
+      limit: String(limit),
+    })
+    accessType?.forEach((v) => params.append("accessType", v))
+    const data = await apiFetch<{
+      items: import("./types").LeaderboardEntry[]
+    }>(`/models/leaderboard?${params}`, MODEL_REVALIDATE)
+    return data?.items ?? []
+  }
+)
+
+export const getModelStats = cache(
+  async (): Promise<import("./types").ModelStats | null> => {
+    return apiFetch<import("./types").ModelStats>(
+      `/stats/models`,
+      REVALIDATE.stats
+    )
+  }
+)
+
+export async function compareModels(
+  slugs: string[]
+): Promise<import("./types").Model[]> {
+  if (slugs.length === 0) return []
+  const params = new URLSearchParams()
+  slugs.forEach((s) => params.append("slug", s))
+  const data = await apiFetch<{ items: import("./types").Model[] }>(
+    `/models/compare?${params}`,
+    MODEL_REVALIDATE
+  )
+  return data?.items ?? []
+}
