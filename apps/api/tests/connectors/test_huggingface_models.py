@@ -167,7 +167,11 @@ def _make_handler(
 # --------------------------------------------------------------------------
 
 
-async def test_fetch_batch_filters_long_tail_and_returns_raw_models() -> None:
+async def test_fetch_batch_keeps_long_tail_and_skips_only_inaccessible() -> None:
+    """Every model the upstream serves goes through except the two
+    states we can't read or link to: ``disabled`` and ``private``.
+    Single-user uploads and small community fine-tunes are kept —
+    Datacrawlr aims to index the *whole* HF catalogue."""
     transport = _make_handler([HF_MODELS_PAGE_1])
     async with HttpClient(
         base_url="https://huggingface.co/api", transport=transport
@@ -176,12 +180,16 @@ async def test_fetch_batch_filters_long_tail_and_returns_raw_models() -> None:
         ctx = ConnectorContext(source_id=uuid.uuid4())
         result = await connector.fetch_batch(ctx)
 
-    # Only the three popular, non-disabled models survive the filter.
     ids = [r.source_native_id for r in result.models]
+    # 4 of the 5 fixture rows: the popular three plus the
+    # ``randomuser/private-test`` long-tail upload that now passes
+    # the filter. The ``deadrepo/old-and-dead`` row is still
+    # excluded because it carries ``disabled=true``.
     assert ids == [
         "meta-llama/Meta-Llama-3-70B-Instruct",
         "deepseek-ai/DeepSeek-V3",
         "stabilityai/stable-diffusion-xl-base-1.0",
+        "randomuser/private-test",
     ]
     for raw in result.models:
         assert isinstance(raw, RawModel)

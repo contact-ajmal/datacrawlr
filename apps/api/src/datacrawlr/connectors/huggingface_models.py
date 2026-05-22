@@ -7,11 +7,18 @@ Link-header pagination, same optional bearer auth, same incremental
 ``lastModified`` cutoff — but talks to ``/api/models`` and returns
 :class:`RawModel` payloads.
 
-Filter strategy: only emit models that have ``downloads > 50`` OR
-``likes > 5`` to skip the long tail of single-user uploads. Private,
-disabled, or auth-walled models are skipped entirely; gated models
-(Llama-style release-but-gated) are kept because we still want their
-metadata in the catalog.
+Filter strategy: we want the *whole* catalogue, including
+single-experiment uploads, so the connector keeps every row the
+upstream API serves except the two states that can't be linked or
+fetched anyway:
+
+    * ``disabled`` — the operator deleted the upload; subsequent
+      ``/api/models/{id}`` calls 404.
+    * ``private`` — the upload is gated to the owner; we have no
+      legitimate read path.
+
+Gated (Llama-style click-through) models are *kept* — their weights
+are released and the metadata page is publicly browsable.
 """
 
 from __future__ import annotations
@@ -35,12 +42,6 @@ from datacrawlr.utils.logger import get_logger
 log = get_logger(__name__)
 
 _LINK_NEXT_RE = re.compile(r"<([^>]+)>;\s*rel=\"next\"")
-
-# Long-tail filter: a model needs at least one of these signals to be
-# worth indexing. Numbers chosen to admit anything anyone has actually
-# downloaded; everything below is a personal-experiment upload.
-_MIN_DOWNLOADS = 50
-_MIN_LIKES = 5
 
 
 class HuggingFaceModelsConnector(BaseConnector):
@@ -87,14 +88,10 @@ class HuggingFaceModelsConnector(BaseConnector):
             items = keep
 
         models: list[RawModel] = []
-        skipped_long_tail = 0
         skipped_inaccessible = 0
         for item in items:
             if not self._is_indexable(item):
-                if item.get("disabled") or item.get("private"):
-                    skipped_inaccessible += 1
-                else:
-                    skipped_long_tail += 1
+                skipped_inaccessible += 1
                 continue
             models.append(self._build_raw(item))
 
@@ -108,7 +105,6 @@ class HuggingFaceModelsConnector(BaseConnector):
             url=url,
             fetched=len(items),
             emitted=len(models),
-            skipped_long_tail=skipped_long_tail,
             skipped_inaccessible=skipped_inaccessible,
             truncated=truncated,
             has_more=has_more,
@@ -156,15 +152,22 @@ class HuggingFaceModelsConnector(BaseConnector):
     def _is_indexable(item: dict[str, Any]) -> bool:
         """Decide whether the upstream listing entry is worth keeping.
 
-        * disabled / private models can't be linked to anyway.
-        * gated models (Llama-style) ARE kept — we still want the card.
-        * popularity floor weeds out the single-user-upload long tail.
+        We want the *whole* catalogue — small open-source uploads,
+        community fine-tunes, GGUF quantisations included. The only
+        two states we genuinely can't link to or fetch are:
+
+        * ``disabled`` — the operator deleted the upload; subsequent
+          ``/api/models/{id}`` calls 404.
+        * ``private`` — the upload is gated to the owner; no
+          legitimate read path.
+
+        Gated (Llama-style click-through) models are *kept* — their
+        weights are released and the metadata page is publicly
+        browsable.
         """
         if item.get("disabled") or item.get("private"):
             return False
-        downloads = int(item.get("downloads") or 0)
-        likes = int(item.get("likes") or 0)
-        return downloads > _MIN_DOWNLOADS or likes > _MIN_LIKES
+        return True
 
     @staticmethod
     def _next_link(headers: httpx.Headers) -> str | None:
