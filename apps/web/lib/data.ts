@@ -64,16 +64,9 @@ export async function searchDatasets(
 
 export async function getDatasetBySlug(slug: string): Promise<Dataset | null> {
   if (useMock) return mock.getDatasetBySlug(slug)
-  // Fall back to the mock fixture when the live API doesn't have the
-  // slug — the curated mock dataset slugs are referenced by mock models'
-  // training-data links and need to resolve to render the model↔dataset
-  // graph. Real API slugs are still served live.
-  try {
-    const live = await api.getDatasetBySlug(slug)
-    return live ?? mock.getDatasetBySlug(slug)
-  } catch {
-    return mock.getDatasetBySlug(slug)
-  }
+  // Live-only path: never substitute the mock fixture for a missing
+  // upstream row. A null return tells the page to render notFound().
+  return api.getDatasetBySlug(slug)
 }
 
 export async function getRelatedDatasets(
@@ -290,22 +283,14 @@ export async function listModels(
   filters?: ModelFilters
 ): Promise<{ items: Model[]; total: number }> {
   if (useMock) return mock.listModels(filters)
-  try {
-    const out = await api.listModels(filters)
-    return out.total > 0 ? out : mock.listModels(filters)
-  } catch {
-    return mock.listModels(filters)
-  }
+  // Live-only: even an empty backend response is an empty list, not a
+  // cue to splice in mock rows. The page renders its own empty state.
+  return api.listModels(filters)
 }
 
 export async function getModelBySlug(slug: string): Promise<Model | null> {
   if (useMock) return mock.getModelBySlug(slug)
-  try {
-    const live = await api.getModelBySlug(slug)
-    return live ?? mock.getModelBySlug(slug)
-  } catch {
-    return mock.getModelBySlug(slug)
-  }
+  return api.getModelBySlug(slug)
 }
 
 export async function getRelatedModels(
@@ -313,24 +298,14 @@ export async function getRelatedModels(
   limit = 6
 ): Promise<Model[]> {
   if (useMock) return mock.getRelatedModels(slug, limit)
-  try {
-    const rows = await api.getRelatedModels(slug, limit)
-    return rows.length > 0 ? rows : mock.getRelatedModels(slug, limit)
-  } catch {
-    return mock.getRelatedModels(slug, limit)
-  }
+  return api.getRelatedModels(slug, limit)
 }
 
 export async function getTrainingDatasetsForModel(
   slug: string
 ): Promise<Dataset[]> {
   if (useMock) return mock.getTrainingDatasetsForModel(slug)
-  try {
-    const rows = await api.getTrainingDatasetsForModel(slug)
-    return rows.length > 0 ? rows : mock.getTrainingDatasetsForModel(slug)
-  } catch {
-    return mock.getTrainingDatasetsForModel(slug)
-  }
+  return api.getTrainingDatasetsForModel(slug)
 }
 
 export async function getLeaderboard(
@@ -339,34 +314,17 @@ export async function getLeaderboard(
   accessType?: ModelAccessType[]
 ): Promise<LeaderboardEntry[]> {
   if (useMock) return mock.getLeaderboard(benchmark, limit, accessType)
-  try {
-    const rows = await api.getLeaderboard(benchmark, limit, accessType)
-    return rows.length > 0
-      ? rows
-      : mock.getLeaderboard(benchmark, limit, accessType)
-  } catch {
-    return mock.getLeaderboard(benchmark, limit, accessType)
-  }
+  return api.getLeaderboard(benchmark, limit, accessType)
 }
 
 export async function getModelStats(): Promise<ModelStats | null> {
   if (useMock) return mock.getModelStats()
-  try {
-    const live = await api.getModelStats()
-    return live ?? mock.getModelStats()
-  } catch {
-    return mock.getModelStats()
-  }
+  return api.getModelStats()
 }
 
 export async function compareModels(slugs: string[]): Promise<Model[]> {
   if (useMock) return mock.compareModels(slugs)
-  try {
-    const rows = await api.compareModels(slugs)
-    return rows.length > 0 ? rows : mock.compareModels(slugs)
-  } catch {
-    return mock.compareModels(slugs)
-  }
+  return api.compareModels(slugs)
 }
 
 function scanModelsForDataset(
@@ -399,12 +357,7 @@ export async function getModelsTrainedOnDataset(
   limit = 12
 ): Promise<ModelTrainingLink[]> {
   if (useMock) return scanModelsForDataset(datasetSlug, limit)
-  try {
-    const live = await api.getModelsTrainedOnDataset(datasetSlug, limit)
-    return live.length > 0 ? live : scanModelsForDataset(datasetSlug, limit)
-  } catch {
-    return scanModelsForDataset(datasetSlug, limit)
-  }
+  return api.getModelsTrainedOnDataset(datasetSlug, limit)
 }
 
 export async function searchCross(
@@ -418,23 +371,10 @@ export async function searchCross(
       models: scanModelsByQuery(q, limit),
     }
   }
-  try {
-    const live = await api.searchCross(q, limit)
-    if (live.datasets.length === 0 && live.models.length === 0) {
-      // Cross endpoint isn't shipped or returned empty — fall back to the
-      // per-entity helpers and merge.
-      return {
-        datasets: await suggestDatasets(q, limit),
-        models: scanModelsByQuery(q, limit),
-      }
-    }
-    return live
-  } catch {
-    return {
-      datasets: await suggestDatasets(q, limit),
-      models: scanModelsByQuery(q, limit),
-    }
-  }
+  // Live-only path. If the cross endpoint isn't shipped yet the user
+  // sees the empty state — that's truthful; we don't fill it with
+  // mock rows.
+  return api.searchCross(q, limit)
 }
 
 function scanModelsByQuery(q: string, limit: number): Model[] {
