@@ -280,12 +280,19 @@ export async function getStats(): Promise<PublicStats | null> {
 // --------------------------------------------------------------------------
 
 export async function listModels(
-  filters?: ModelFilters
-): Promise<{ items: Model[]; total: number }> {
-  if (useMock) return mock.listModels(filters)
-  // Live-only: even an empty backend response is an empty list, not a
-  // cue to splice in mock rows. The page renders its own empty state.
-  return api.listModels(filters)
+  filters?: ModelFilters,
+  page = 1,
+  pageSize = 25,
+  sort?: string
+): Promise<{ items: Model[]; total: number; page: number; pageSize: number }> {
+  if (useMock) {
+    // The mock fixture doesn't carry a paginated list helper —
+    // wrap whatever it returns in the same shape so callers can
+    // read .total without a discriminator.
+    const out = await mock.listModels(filters)
+    return { items: out.items, total: out.total, page: 1, pageSize: out.total }
+  }
+  return api.listModels(filters, page, pageSize, sort)
 }
 
 export async function getModelBySlug(slug: string): Promise<Model | null> {

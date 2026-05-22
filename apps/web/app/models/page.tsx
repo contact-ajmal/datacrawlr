@@ -4,6 +4,7 @@ import { Search, Trophy } from "lucide-react"
 
 import { ModelCard } from "@/components/models/ModelCard"
 import { ModelFilterPanel } from "@/components/models/ModelFilterPanel"
+import { ModelsPagination } from "@/components/models/ModelsPagination"
 import {
   ModelsResultHeader,
   type ModelsSortMode,
@@ -262,6 +263,34 @@ function applySort(items: Model[], sort: ModelsSortMode): Model[] {
   }
 }
 
+const PAGE_SIZE = 24
+
+/**
+ * Translate the page's UI sort token into the backend ``sort`` query.
+ * Sorts the backend can answer directly fall through; the two
+ * client-side-only options (``cheapest``, ``largest_context``) map to
+ * the closest server sort so the *first page* is at least biased
+ * toward the right ordering before the in-memory refinement.
+ */
+function backendSort(sort: ModelsSortMode): string | undefined {
+  switch (sort) {
+    case "composite_score":
+      return "composite"
+    case "params_desc":
+      return "params"
+    case "newest":
+      return "released"
+    case "popularity":
+      return "popularity"
+    case "cheapest":
+      // No backend sort for output price; popularity is the safest
+      // default until the API grows a price-based sort.
+      return "popularity"
+    case "largest_context":
+      return "params"
+  }
+}
+
 export default async function ModelsPage({ searchParams }: ModelsPageProps) {
   const params = await searchParams
   const filters = buildFilters(params)
@@ -271,9 +300,17 @@ export default async function ModelsPage({ searchParams }: ModelsPageProps) {
       ? (params.leaderboard as BenchmarkName)
       : null
 
+  const pageParam = typeof params.page === "string" ? params.page : "1"
+  const page = Math.max(1, Number.parseInt(pageParam, 10) || 1)
+
   const [stats, listing] = await Promise.all([
     getModelStats().catch(() => null),
-    listModels(filters).catch(() => ({ items: [] as Model[], total: 0 })),
+    listModels(filters, page, PAGE_SIZE, backendSort(sort)).catch(() => ({
+      items: [] as Model[],
+      total: 0,
+      page,
+      pageSize: PAGE_SIZE,
+    })),
   ])
 
   // Org list for the filter panel — top-10 by occurrence in the full
@@ -388,7 +425,7 @@ export default async function ModelsPage({ searchParams }: ModelsPageProps) {
           ) : null}
 
           <ModelsResultHeader
-            count={working.length}
+            count={leaderboardKey ? working.length : listing.total}
             organizations={orgChoices}
             activeCount={chips.length}
             chips={chips}
@@ -419,6 +456,21 @@ export default async function ModelsPage({ searchParams }: ModelsPageProps) {
               ))}
             </div>
           )}
+
+          {/* Pagination — only when the route is reading the
+              backend list (leaderboard mode replaces the list with
+              the upstream ranking, which is its own scrolling
+              window). Total comes from the backend so the page
+              count reflects the *full* filtered set, not just the
+              page-local refinements applied above. */}
+          {!leaderboardKey && working.length > 0 ? (
+            <ModelsPagination
+              page={listing.page}
+              pageSize={listing.pageSize}
+              total={listing.total}
+              searchParams={params}
+            />
+          ) : null}
         </section>
       </div>
 

@@ -374,8 +374,16 @@ const MODEL_REVALIDATE = REVALIDATE.list
 
 export const listModels = cache(
   async (
-    filters?: import("./types").ModelFilters
-  ): Promise<{ items: import("./types").Model[]; total: number }> => {
+    filters?: import("./types").ModelFilters,
+    page = 1,
+    pageSize = 25,
+    sort?: string
+  ): Promise<{
+    items: import("./types").Model[]
+    total: number
+    page: number
+    pageSize: number
+  }> => {
     const params = new URLSearchParams()
     filters?.accessType?.forEach((v) => params.append("accessType", v))
     filters?.organization?.forEach((v) => params.append("organization", v))
@@ -391,12 +399,23 @@ export const listModels = cache(
     if (filters?.minCompositeScore !== undefined)
       params.set("minCompositeScore", String(filters.minCompositeScore))
     if (filters?.search) params.set("search", filters.search)
+    // Backend caps page size at 100; clamp here so the URL stays legal.
+    const safeSize = Math.min(100, Math.max(1, pageSize))
+    const safePage = Math.max(1, page)
+    params.set("limit", String(safeSize))
+    params.set("offset", String((safePage - 1) * safeSize))
+    if (sort) params.set("sort", sort)
     const qs = params.toString()
     const data = await apiFetch<{
       items: import("./types").Model[]
       total: number
     }>(`/models/${qs ? `?${qs}` : ""}`, MODEL_REVALIDATE)
-    return data ?? { items: [], total: 0 }
+    return {
+      items: data?.items ?? [],
+      total: data?.total ?? 0,
+      page: safePage,
+      pageSize: safeSize,
+    }
   }
 )
 
