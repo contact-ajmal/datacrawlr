@@ -268,7 +268,11 @@ export interface Model {
   accessType: ModelAccessType
   license?: string
   licenseType: LicenseType
-  licenseIntelligence: LicenseIntelligence
+  // Null when the license-intelligence enricher hasn't run yet —
+  // freshly indexed models stay in this state until the nightly
+  // enrichment pass tags them. Components must guard before
+  // dereferencing.
+  licenseIntelligence: LicenseIntelligence | null
   commercialUseAllowed?: boolean
   weightsAvailable: boolean
   weightsUrl?: string

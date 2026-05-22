@@ -151,41 +151,52 @@ export function ProvenanceTab({ model, baseModel }: ProvenanceTabProps) {
             <Badge variant="neutral" className="capitalize">
               {model.licenseType.replace(/_/g, " ")}
             </Badge>
-            <Badge
-              variant={
-                model.licenseIntelligence.riskLevel === "low"
-                  ? "success"
-                  : model.licenseIntelligence.riskLevel === "medium"
-                    ? "warn"
-                    : "danger"
-              }
-            >
-              {model.licenseIntelligence.riskLevel} risk
-            </Badge>
+            {model.licenseIntelligence ? (
+              <Badge
+                variant={
+                  model.licenseIntelligence.riskLevel === "low"
+                    ? "success"
+                    : model.licenseIntelligence.riskLevel === "medium"
+                      ? "warn"
+                      : "danger"
+                }
+              >
+                {model.licenseIntelligence.riskLevel} risk
+              </Badge>
+            ) : (
+              <Badge variant="neutral">risk not yet evaluated</Badge>
+            )}
           </div>
-          {model.licenseIntelligence.notes ? (
-            <p className="text-secondary text-caption mt-3 leading-relaxed">
-              {model.licenseIntelligence.notes}
-            </p>
+          {/* License-intelligence breakdown only renders when the
+              enricher has run; freshly indexed rows show the badges
+              above and a single "risk not yet evaluated" chip. */}
+          {model.licenseIntelligence ? (
+            <>
+              {model.licenseIntelligence.notes ? (
+                <p className="text-secondary text-caption mt-3 leading-relaxed">
+                  {model.licenseIntelligence.notes}
+                </p>
+              ) : null}
+              <ul className="text-tertiary text-micro mt-4 grid grid-cols-2 gap-1 font-mono">
+                <LicenseFlag
+                  label="Commercial use"
+                  state={model.licenseIntelligence.commercialUse}
+                />
+                <LicenseFlag
+                  label="Attribution"
+                  state={model.licenseIntelligence.attributionRequired}
+                />
+                <LicenseFlag
+                  label="Redistribution"
+                  state={model.licenseIntelligence.redistributionAllowed}
+                />
+                <LicenseFlag
+                  label="Modification"
+                  state={model.licenseIntelligence.modificationAllowed}
+                />
+              </ul>
+            </>
           ) : null}
-          <ul className="text-tertiary text-micro mt-4 grid grid-cols-2 gap-1 font-mono">
-            <LicenseFlag
-              label="Commercial use"
-              state={model.licenseIntelligence.commercialUse}
-            />
-            <LicenseFlag
-              label="Attribution"
-              state={model.licenseIntelligence.attributionRequired}
-            />
-            <LicenseFlag
-              label="Redistribution"
-              state={model.licenseIntelligence.redistributionAllowed}
-            />
-            <LicenseFlag
-              label="Modification"
-              state={model.licenseIntelligence.modificationAllowed}
-            />
-          </ul>
         </StandardCard>
       </section>
     </div>

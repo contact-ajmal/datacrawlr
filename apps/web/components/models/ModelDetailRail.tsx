@@ -61,13 +61,18 @@ function AtAGlance({ model }: { model: Model }) {
           <Badge variant={LICENSE_VARIANT[model.licenseType]}>
             {model.licenseType.replace(/_/g, " ")}
           </Badge>
-          <Badge
-            variant={
-              RISK_VARIANT[model.licenseIntelligence.riskLevel] ?? "neutral"
-            }
-          >
-            {model.licenseIntelligence.riskLevel} risk
-          </Badge>
+          {/* Risk badge only renders when the license-intelligence
+              enricher has run; otherwise the model row is fresh and
+              we shouldn't fake a confidence level. */}
+          {model.licenseIntelligence ? (
+            <Badge
+              variant={
+                RISK_VARIANT[model.licenseIntelligence.riskLevel] ?? "neutral"
+              }
+            >
+              {model.licenseIntelligence.riskLevel} risk
+            </Badge>
+          ) : null}
         </span>
       ),
     },
