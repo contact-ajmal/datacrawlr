@@ -468,3 +468,47 @@ export async function compareModels(
   )
   return data?.items ?? []
 }
+
+/**
+ * Models known to have been trained, fine-tuned, or evaluated on the
+ * given dataset. The endpoint isn't on the backend yet — the data
+ * wrapper catches and falls back to a client-side scan of the model
+ * index.
+ */
+export const getModelsTrainedOnDataset = cache(
+  async (
+    datasetSlug: string,
+    limit = 12
+  ): Promise<import("./types").ModelTrainingLink[]> => {
+    const data = await apiFetch<{
+      items: import("./types").ModelTrainingLink[]
+    }>(
+      `/datasets/${encodeURIComponent(datasetSlug)}/models?limit=${limit}`,
+      MODEL_REVALIDATE
+    )
+    return data?.items ?? []
+  }
+)
+
+/**
+ * Cross-entity search that returns both datasets and models in one
+ * round-trip. Backend endpoint `/v1/search/cross` is planned but not
+ * yet shipped — the data-layer wrapper handles the fallback.
+ */
+export interface CrossSearchResult {
+  datasets: import("./types").DatasetSuggestion[]
+  models: import("./types").Model[]
+}
+
+export async function searchCross(
+  q: string,
+  limit = 6
+): Promise<CrossSearchResult> {
+  if (q.length < 2) return { datasets: [], models: [] }
+  const params = new URLSearchParams({ q, limit: String(limit) })
+  const data = await apiFetch<CrossSearchResult>(
+    `/search/cross?${params}`,
+    REVALIDATE.suggest
+  )
+  return data ?? { datasets: [], models: [] }
+}

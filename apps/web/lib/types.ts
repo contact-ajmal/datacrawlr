@@ -62,6 +62,23 @@ export interface Citation {
   url: string
 }
 
+export type DatasetModelRelation =
+  | "trained-on"
+  | "finetuned-on"
+  | "evaluated-on"
+
+export interface ModelTrainingLink {
+  modelSlug: string
+  modelName: string
+  organization?: string
+  relation: DatasetModelRelation
+  /** "high" | "medium" | "low" — defaults to "high" when we have an explicit
+   *  declaration in the model card, lower when inferred. */
+  confidence?: "high" | "medium" | "low"
+  compositeScore?: number
+  accessType?: ModelAccessType
+}
+
 export interface Dataset {
   id: string
   slug: string
@@ -81,6 +98,11 @@ export interface Dataset {
   schema?: SchemaField[]
   citations?: Citation[]
   downloads?: number
+  /** Models known to have been trained, fine-tuned, or evaluated on this
+   *  dataset. Optional — populated by `/v1/datasets/{slug}` once the
+   *  backend ships the field; computed client-side from the model index
+   *  in the meantime. */
+  trainedBy?: ModelTrainingLink[]
 }
 
 export interface GraphNode {

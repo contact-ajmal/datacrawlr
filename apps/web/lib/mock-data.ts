@@ -1785,6 +1785,15 @@ export const models: Model[] = [
     architecture: "moe-transformer",
     tags: ["frontier", "open-weights", "moe"],
     releasedAt: "2026-04-02",
+    trainedOnDatasetSlugs: [
+      "commoncrawl-curated-2024",
+      "wikitext-103-refined",
+      "openwebmath-plus",
+      "arxiv-abstracts-2025",
+      "stackoverflow-code-pairs",
+      "codesearchnet-refined",
+    ],
+    finetunedOnDatasetSlugs: ["reddit-dialog-7m"],
   }),
   _model({
     slug: "hf-deepseek-ai-deepseek-v3-2",
@@ -1809,6 +1818,13 @@ export const models: Model[] = [
     architecture: "moe-transformer",
     tags: ["frontier", "open-weights", "moe", "code"],
     releasedAt: "2026-03-25",
+    trainedOnDatasetSlugs: [
+      "commoncrawl-curated-2024",
+      "openwebmath-plus",
+      "stackoverflow-code-pairs",
+      "codesearchnet-refined",
+      "arxiv-abstracts-2025",
+    ],
   }),
   _model({
     slug: "hf-qwen-qwen3-235b-a22b",
@@ -1901,6 +1917,12 @@ export const models: Model[] = [
     popularityScore: 88, qualityScore: 80, freshnessScore: 70,
     shortDescription: "Meta's reliable workhorse instruct model with broad ecosystem support.",
     tags: ["mid-tier", "open-weights", "workhorse"],
+    trainedOnDatasetSlugs: [
+      "commoncrawl-curated-2024",
+      "wikitext-103-refined",
+      "arxiv-abstracts-2025",
+    ],
+    finetunedOnDatasetSlugs: ["reddit-dialog-7m", "multilegal-eu"],
     releasedAt: "2025-12-06",
   }),
   _model({
@@ -1923,6 +1945,7 @@ export const models: Model[] = [
     shortDescription: "Microsoft's MIT-licensed 14B — punches above its weight on reasoning.",
     tags: ["small", "open-source", "reasoning"],
     releasedAt: "2025-12-12",
+    trainedOnDatasetSlugs: ["openwebmath-plus", "arxiv-abstracts-2025"],
   }),
   _model({
     slug: "hf-mistralai-mixtral-8x22b-instruct",
@@ -2013,6 +2036,11 @@ export const models: Model[] = [
     architecture: "moe-transformer",
     tags: ["code", "open-weights", "moe"],
     releasedAt: "2025-09-04",
+    trainedOnDatasetSlugs: [
+      "stackoverflow-code-pairs",
+      "codesearchnet-refined",
+      "commoncrawl-curated-2024",
+    ],
   }),
   _model({
     slug: "hf-stabilityai-stable-diffusion-3-5-large",

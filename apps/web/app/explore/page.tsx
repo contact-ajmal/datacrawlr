@@ -5,6 +5,7 @@ import { FreshnessTab } from "@/components/explore/FreshnessTab"
 import { LicensesTab } from "@/components/explore/LicensesTab"
 import { MLTasksTab } from "@/components/explore/MLTasksTab"
 import { ModalitiesTab } from "@/components/explore/ModalitiesTab"
+import { ModelsTab } from "@/components/explore/ModelsTab"
 import { OverviewTab } from "@/components/explore/OverviewTab"
 import { SourcesTab } from "@/components/explore/SourcesTab"
 import {
@@ -13,10 +14,12 @@ import {
   getDatasetsByModality,
   getFreshnessSnapshot,
   getMLTaskStats,
+  getModelStats,
   getRecentlyUpdated,
   getSourcesSummary,
   getStats,
   getTrendingDatasets,
+  listModels,
   searchDatasets,
 } from "@/lib/data"
 import type { CatalogFacets, FreshnessSnapshot } from "@/lib/api-client"
@@ -73,6 +76,8 @@ export default async function ExplorePage() {
     freshness,
     modalityBlocks,
     licenseBlocks,
+    modelList,
+    modelStats,
   ] = await Promise.all([
     getStats().catch(() => null),
     getTrendingDatasets(10).catch(() => []),
@@ -112,6 +117,8 @@ export default async function ExplorePage() {
         return { type, samples: res?.results ?? [] }
       })
     ),
+    listModels().catch(() => ({ items: [], total: 0 })),
+    getModelStats().catch(() => null),
   ])
 
   const totalDatasets = stats?.totalDatasets ?? 0
@@ -183,6 +190,43 @@ export default async function ExplorePage() {
           }
           freshness={
             <FreshnessTab snapshot={freshness} sampleIndex={fromMemory} />
+          }
+          models={
+            <ModelsTab
+              totalModels={modelStats?.totalModels ?? modelList.items.length}
+              byAccessType={
+                modelStats?.byAccessType ??
+                modelList.items.reduce<Record<string, number>>((acc, m) => {
+                  acc[m.accessType] = (acc[m.accessType] ?? 0) + 1
+                  return acc
+                }, {})
+              }
+              topOpenWeights={modelList.items
+                .filter(
+                  (m) =>
+                    m.accessType === "open-weights" ||
+                    m.accessType === "open-source"
+                )
+                .sort(
+                  (a, b) =>
+                    (b.compositeScore ?? 0) - (a.compositeScore ?? 0)
+                )
+                .slice(0, 6)}
+              topCommercial={modelList.items
+                .filter((m) => m.accessType === "commercial-api")
+                .sort(
+                  (a, b) =>
+                    (b.compositeScore ?? 0) - (a.compositeScore ?? 0)
+                )
+                .slice(0, 6)}
+              topByComposite={modelList.items
+                .slice()
+                .sort(
+                  (a, b) =>
+                    (b.compositeScore ?? 0) - (a.compositeScore ?? 0)
+                )
+                .slice(0, 6)}
+            />
           }
         />
       </div>

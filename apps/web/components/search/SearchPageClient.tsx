@@ -13,6 +13,7 @@ import { SearchResultCard } from "@/components/search/SearchResultCard"
 import {
   type SortMode,
 } from "@/components/search/SearchSortMenu"
+import { SearchEntityToggle } from "@/components/search/SearchEntityToggle"
 import { SearchSubHeader } from "@/components/search/SearchSubHeader"
 import { EmptyState } from "@/components/shared/EmptyState"
 import {
@@ -167,6 +168,10 @@ export function SearchPageClient({
           </aside>
 
           <section className="md:col-span-9">
+            <div className="mb-4">
+              <SearchEntityToggle />
+            </div>
+
             <Suspense fallback={<AISummarySkeleton />}>
               <SynthesisPane
                 promise={currentPromise}

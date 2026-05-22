@@ -12,6 +12,7 @@ export type ExploreTab =
   | "sources"
   | "licenses"
   | "freshness"
+  | "models"
 
 interface TabDef {
   value: ExploreTab
@@ -25,6 +26,7 @@ const TABS: TabDef[] = [
   { value: "sources", label: "Sources" },
   { value: "licenses", label: "Licenses" },
   { value: "freshness", label: "Freshness" },
+  { value: "models", label: "Models" },
 ]
 
 export interface ExploreTabsProps {
@@ -34,6 +36,7 @@ export interface ExploreTabsProps {
   sources?: ReactNode
   licenses?: ReactNode
   freshness?: ReactNode
+  models?: ReactNode
 }
 
 export function ExploreTabs({
@@ -43,6 +46,7 @@ export function ExploreTabs({
   sources,
   licenses,
   freshness,
+  models,
 }: ExploreTabsProps) {
   const [active, setActive] = useState<ExploreTab>("overview")
 
@@ -53,6 +57,7 @@ export function ExploreTabs({
     sources: sources ?? <ComingSoon name="Sources" />,
     licenses: licenses ?? <ComingSoon name="Licenses" />,
     freshness: freshness ?? <ComingSoon name="Freshness" />,
+    models: models ?? <ComingSoon name="Models" />,
   }
 
   return (

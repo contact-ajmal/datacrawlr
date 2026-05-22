@@ -43,7 +43,7 @@ export default async function Home() {
   const topModels = modelList.items
     .slice()
     .sort((a, b) => (b.compositeScore ?? 0) - (a.compositeScore ?? 0))
-    .slice(0, 4)
+    .slice(0, 8)
   const underrated = pool
     .filter((d) => d.quality > 70 && d.popularity < 40)
     .slice(0, 3)

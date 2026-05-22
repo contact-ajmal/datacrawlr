@@ -10,24 +10,28 @@ import {
   useState,
   type KeyboardEvent,
 } from "react"
+import Link from "next/link"
 import { useRouter } from "next/navigation"
 import { AnimatePresence, motion } from "framer-motion"
-import { Search } from "lucide-react"
+import { Cpu, Search } from "lucide-react"
 
 import { Badge } from "@/components/ui/badge"
 import { Shimmer } from "@/components/shared/Shimmer"
 import { useDebounce } from "@/hooks/use-debounce"
 import { useOnClickOutside } from "@/hooks/use-on-click-outside"
-import { suggestDatasets } from "@/lib/data"
+import { searchCross } from "@/lib/data"
 import { MODALITY_ICONS } from "@/lib/modality-icons"
 import { fadeIn } from "@/lib/motion-variants"
-import type { DatasetSuggestion, Modality } from "@/lib/types"
+import type {
+  DatasetSuggestion,
+  Modality,
+  Model,
+  ModelAccessType,
+} from "@/lib/types"
 import { cn } from "@/lib/utils"
 
 export interface LiveSearchInputHandle {
-  /** Programmatically set the input's value (and re-trigger suggestions). */
   setQuery: (q: string) => void
-  /** Move focus to the underlying <input>. */
   focus: () => void
 }
 
@@ -35,20 +39,24 @@ interface LiveSearchInputProps {
   placeholder?: string
   size?: "lg" | "md"
   autoFocus?: boolean
-  /** Called when the user submits (enter on empty selection, or clicks search). */
   onSubmit?: (q: string) => void
   className?: string
 }
 
 const MIN_LEN = 2
 const DEBOUNCE_MS = 180
+const PER_SECTION = 4
+
+type Row =
+  | { kind: "dataset"; data: DatasetSuggestion }
+  | { kind: "model"; data: Model }
 
 export const LiveSearchInput = forwardRef<
   LiveSearchInputHandle,
   LiveSearchInputProps
 >(function LiveSearchInput(
   {
-    placeholder = "Find datasets for anything…",
+    placeholder = "Find datasets or models…",
     size = "md",
     autoFocus,
     onSubmit,
@@ -62,38 +70,51 @@ export const LiveSearchInput = forwardRef<
 
   const [query, setQuery] = useState("")
   const [focused, setFocused] = useState(false)
-  const [suggestions, setSuggestions] = useState<DatasetSuggestion[]>([])
+  const [datasets, setDatasets] = useState<DatasetSuggestion[]>([])
+  const [models, setModels] = useState<Model[]>([])
   const [isLoading, setIsLoading] = useState(false)
   const [activeIndex, setActiveIndex] = useState(-1)
 
   const debouncedQuery = useDebounce(query, DEBOUNCE_MS)
 
-  // Race-safe fetch: each effect run gets an AbortController; only the
-  // most recent one is allowed to write back into state.
+  // Flat ordered list of indexable rows — datasets first, then models, so
+  // arrow-key navigation crosses the section boundary naturally.
+  const rows = useMemo<Row[]>(() => {
+    const datasetRows: Row[] = datasets
+      .slice(0, PER_SECTION)
+      .map((d) => ({ kind: "dataset", data: d }))
+    const modelRows: Row[] = models
+      .slice(0, PER_SECTION)
+      .map((m) => ({ kind: "model", data: m }))
+    return [...datasetRows, ...modelRows]
+  }, [datasets, models])
+
+  // Race-safe fetch: each effect run aborts the previous before writing.
   useEffect(() => {
     if (debouncedQuery.trim().length < MIN_LEN) {
-      setSuggestions([])
+      setDatasets([])
+      setModels([])
       setIsLoading(false)
       return
     }
-    const controller = new AbortController()
     let active = true
     setIsLoading(true)
-    suggestDatasets(debouncedQuery, 6)
-      .then((rows) => {
-        if (!active || controller.signal.aborted) return
-        setSuggestions(rows)
+    searchCross(debouncedQuery, PER_SECTION + 2)
+      .then((result) => {
+        if (!active) return
+        setDatasets(result.datasets)
+        setModels(result.models)
         setActiveIndex(-1)
         setIsLoading(false)
       })
       .catch(() => {
-        if (!active || controller.signal.aborted) return
-        setSuggestions([])
+        if (!active) return
+        setDatasets([])
+        setModels([])
         setIsLoading(false)
       })
     return () => {
       active = false
-      controller.abort()
     }
   }, [debouncedQuery])
 
@@ -112,8 +133,7 @@ export const LiveSearchInput = forwardRef<
 
   const trimmed = query.trim()
   const hasQuery = trimmed.length >= MIN_LEN
-  const showDropdown =
-    focused && hasQuery && (isLoading || suggestions.length > 0 || debouncedQuery.trim().length >= MIN_LEN)
+  const showDropdown = focused && hasQuery && (isLoading || rows.length > 0 || true)
 
   const submit = useCallback(
     (q: string) => {
@@ -125,28 +145,34 @@ export const LiveSearchInput = forwardRef<
     [onSubmit, router]
   )
 
+  const navigateRow = useCallback(
+    (row: Row) => {
+      if (row.kind === "dataset") {
+        router.push(`/datasets/${row.data.slug}`)
+      } else {
+        router.push(`/models/${row.data.slug}`)
+      }
+      setFocused(false)
+    },
+    [router]
+  )
+
   const onKeyDown = (e: KeyboardEvent<HTMLInputElement>) => {
     if (!showDropdown && e.key !== "Enter") return
     if (e.key === "ArrowDown") {
       e.preventDefault()
       setActiveIndex((i) =>
-        suggestions.length === 0 ? -1 : (i + 1) % suggestions.length
+        rows.length === 0 ? -1 : (i + 1) % rows.length
       )
     } else if (e.key === "ArrowUp") {
       e.preventDefault()
       setActiveIndex((i) =>
-        suggestions.length === 0
-          ? -1
-          : (i - 1 + suggestions.length) % suggestions.length
+        rows.length === 0 ? -1 : (i - 1 + rows.length) % rows.length
       )
     } else if (e.key === "Enter") {
       e.preventDefault()
-      if (activeIndex >= 0 && suggestions[activeIndex]) {
-        router.push(`/datasets/${suggestions[activeIndex].slug}`)
-        setFocused(false)
-      } else {
-        submit(query)
-      }
+      if (activeIndex >= 0 && rows[activeIndex]) navigateRow(rows[activeIndex])
+      else submit(query)
     } else if (e.key === "Escape") {
       e.preventDefault()
       setQuery("")
@@ -174,6 +200,9 @@ export const LiveSearchInput = forwardRef<
     [size]
   )
 
+  const datasetRowStart = 0
+  const modelRowStart = Math.min(PER_SECTION, datasets.length)
+
   return (
     <div ref={containerRef} className={cn("relative w-full", className)}>
       <div
@@ -194,7 +223,7 @@ export const LiveSearchInput = forwardRef<
           onFocus={() => setFocused(true)}
           onKeyDown={onKeyDown}
           placeholder={placeholder}
-          aria-label="Search datasets"
+          aria-label="Search datasets and models"
           aria-autocomplete="list"
           aria-controls={showDropdown ? "live-search-listbox" : undefined}
           aria-expanded={showDropdown}
@@ -217,27 +246,64 @@ export const LiveSearchInput = forwardRef<
             exit="hidden"
             id="live-search-listbox"
             role="listbox"
-            className="bg-overlay border-strong absolute left-0 right-0 mt-2 max-h-[480px] overflow-y-auto rounded-xl border p-2 shadow-[0_20px_60px_rgba(0,0,0,0.4)] backdrop-blur-md"
+            className="bg-overlay border-strong absolute left-0 right-0 mt-2 max-h-[520px] overflow-y-auto rounded-xl border p-2 shadow-[0_20px_60px_rgba(0,0,0,0.4)] backdrop-blur-md"
           >
-            {isLoading && suggestions.length === 0 ? (
+            {isLoading && rows.length === 0 ? (
               <SkeletonRows />
-            ) : suggestions.length === 0 ? (
+            ) : rows.length === 0 ? (
               <NoMatchesRow query={trimmed} onSubmit={() => submit(query)} />
             ) : (
-              <ul className="flex flex-col">
-                {suggestions.map((s, i) => (
-                  <SuggestionRow
-                    key={s.slug}
-                    suggestion={s}
-                    active={i === activeIndex}
-                    onMouseEnter={() => setActiveIndex(i)}
-                    onClick={() => {
-                      router.push(`/datasets/${s.slug}`)
-                      setFocused(false)
-                    }}
-                  />
-                ))}
-              </ul>
+              <>
+                {datasets.length > 0 ? (
+                  <Section
+                    title="Datasets"
+                    viewAllHref={`/search?q=${encodeURIComponent(trimmed)}`}
+                    viewAllLabel="View all dataset matches"
+                  >
+                    <ul className="flex flex-col">
+                      {datasets.slice(0, PER_SECTION).map((d, i) => {
+                        const idx = datasetRowStart + i
+                        return (
+                          <DatasetSuggestionRow
+                            key={d.slug}
+                            suggestion={d}
+                            active={idx === activeIndex}
+                            onMouseEnter={() => setActiveIndex(idx)}
+                            onClick={() =>
+                              navigateRow({ kind: "dataset", data: d })
+                            }
+                          />
+                        )
+                      })}
+                    </ul>
+                  </Section>
+                ) : null}
+
+                {models.length > 0 ? (
+                  <Section
+                    title="Models"
+                    viewAllHref={`/models?search=${encodeURIComponent(trimmed)}`}
+                    viewAllLabel="View all model matches"
+                  >
+                    <ul className="flex flex-col">
+                      {models.slice(0, PER_SECTION).map((m, i) => {
+                        const idx = modelRowStart + i
+                        return (
+                          <ModelSuggestionRow
+                            key={m.slug}
+                            model={m}
+                            active={idx === activeIndex}
+                            onMouseEnter={() => setActiveIndex(idx)}
+                            onClick={() =>
+                              navigateRow({ kind: "model", data: m })
+                            }
+                          />
+                        )
+                      })}
+                    </ul>
+                  </Section>
+                ) : null}
+              </>
             )}
             <Footer query={trimmed} onSubmit={() => submit(query)} />
           </motion.div>
@@ -247,7 +313,38 @@ export const LiveSearchInput = forwardRef<
   )
 })
 
-function SuggestionRow({
+// --------------------------------------------------------------------------
+// Section + row pieces
+// --------------------------------------------------------------------------
+
+function Section({
+  title,
+  viewAllHref,
+  viewAllLabel,
+  children,
+}: {
+  title: string
+  viewAllHref: string
+  viewAllLabel: string
+  children: React.ReactNode
+}) {
+  return (
+    <section className="mb-1 last:mb-0">
+      <div className="text-tertiary text-micro flex items-center justify-between px-3 pb-1 pt-2 font-mono uppercase tracking-widest">
+        <span>{title}</span>
+        <Link
+          href={viewAllHref}
+          className="hover:text-primary inline-flex items-center transition-colors normal-case tracking-normal"
+        >
+          {viewAllLabel} →
+        </Link>
+      </div>
+      {children}
+    </section>
+  )
+}
+
+function DatasetSuggestionRow({
   suggestion,
   active,
   onClick,
@@ -258,7 +355,8 @@ function SuggestionRow({
   onClick: () => void
   onMouseEnter: () => void
 }) {
-  const Icon = MODALITY_ICONS[suggestion.modality as Modality] ?? MODALITY_ICONS.other
+  const Icon =
+    MODALITY_ICONS[suggestion.modality as Modality] ?? MODALITY_ICONS.other
   return (
     <li
       role="option"
@@ -281,6 +379,55 @@ function SuggestionRow({
       </div>
       <Badge variant="neutral" className="shrink-0 capitalize">
         {String(suggestion.sourcePlatform).replace(/_/g, " ")}
+      </Badge>
+    </li>
+  )
+}
+
+const MODEL_ACCESS_BADGE: Record<
+  ModelAccessType,
+  "default" | "neutral" | "warn" | "success"
+> = {
+  "open-weights": "default",
+  "open-source": "success",
+  "commercial-api": "warn",
+  "closed-weights": "neutral",
+}
+
+function ModelSuggestionRow({
+  model,
+  active,
+  onClick,
+  onMouseEnter,
+}: {
+  model: Model
+  active: boolean
+  onClick: () => void
+  onMouseEnter: () => void
+}) {
+  return (
+    <li
+      role="option"
+      aria-selected={active}
+      onClick={onClick}
+      onMouseEnter={onMouseEnter}
+      className={cn(
+        "flex cursor-pointer items-center gap-3 rounded-md px-3 py-2.5 transition-colors",
+        active ? "bg-elevated" : "hover:bg-elevated"
+      )}
+    >
+      <Cpu className="text-accent size-4 shrink-0" aria-hidden="true" />
+      <div className="min-w-0 flex-1">
+        <div className="text-primary text-body truncate font-medium">
+          {model.name}
+        </div>
+        <div className="text-tertiary text-micro line-clamp-1">
+          {model.organization ?? "Independent"} ·{" "}
+          {model.shortDescription}
+        </div>
+      </div>
+      <Badge variant={MODEL_ACCESS_BADGE[model.accessType]} className="shrink-0">
+        {model.accessType.replace(/-/g, " ")}
       </Badge>
     </li>
   )

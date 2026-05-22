@@ -8,6 +8,7 @@ import { HistoryRecorder } from "@/components/dataset/HistoryRecorder"
 import { PageTransition } from "@/components/motion/PageTransition"
 import {
   getDatasetBySlug,
+  getModelsTrainedOnDataset,
   getRelatedDatasets,
   getTrendingDatasets,
 } from "@/lib/data"
@@ -72,14 +73,26 @@ export default async function DatasetPage({ params }: DatasetPageProps) {
   const dataset = await getDatasetBySlug(slug)
   if (!dataset) notFound()
 
-  const related = await getRelatedDatasets(slug, 3)
+  // Surface the model-side of the graph: which models report training on
+  // this dataset. The backend will eventually return this as `trainedBy`
+  // on the dataset payload — until then we enrich here so the client
+  // tree treats the field as authoritative.
+  const [related, trainedBy] = await Promise.all([
+    getRelatedDatasets(slug, 3),
+    getModelsTrainedOnDataset(slug, 12).catch(() => []),
+  ])
+
+  const enriched = {
+    ...dataset,
+    trainedBy: dataset.trainedBy ?? trainedBy,
+  }
 
   return (
     <PageTransition>
       <HistoryRecorder slug={dataset.slug} />
-      <DatasetHero dataset={dataset} />
-      <DatasetWarnings warnings={dataset.warnings} />
-      <DatasetDetailClient dataset={dataset} related={related} />
+      <DatasetHero dataset={enriched} />
+      <DatasetWarnings warnings={enriched.warnings} />
+      <DatasetDetailClient dataset={enriched} related={related} />
     </PageTransition>
   )
 }

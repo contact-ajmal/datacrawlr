@@ -20,6 +20,7 @@ import * as api from "./api-client"
 import * as mock from "./mock-data"
 import type {
   CatalogFacets,
+  CrossSearchResult,
   FreshnessSnapshot,
   MLTaskStat,
   SourceSummary,
@@ -37,6 +38,7 @@ import type {
   ModelAccessType,
   ModelFilters,
   ModelStats,
+  ModelTrainingLink,
   SearchFilters,
   SearchResponse,
 } from "./types"
@@ -62,7 +64,16 @@ export async function searchDatasets(
 
 export async function getDatasetBySlug(slug: string): Promise<Dataset | null> {
   if (useMock) return mock.getDatasetBySlug(slug)
-  return api.getDatasetBySlug(slug)
+  // Fall back to the mock fixture when the live API doesn't have the
+  // slug — the curated mock dataset slugs are referenced by mock models'
+  // training-data links and need to resolve to render the model↔dataset
+  // graph. Real API slugs are still served live.
+  try {
+    const live = await api.getDatasetBySlug(slug)
+    return live ?? mock.getDatasetBySlug(slug)
+  } catch {
+    return mock.getDatasetBySlug(slug)
+  }
 }
 
 export async function getRelatedDatasets(
@@ -356,4 +367,105 @@ export async function compareModels(slugs: string[]): Promise<Model[]> {
   } catch {
     return mock.compareModels(slugs)
   }
+}
+
+function scanModelsForDataset(
+  datasetSlug: string,
+  limit: number
+): ModelTrainingLink[] {
+  const out: ModelTrainingLink[] = []
+  for (const m of mock.models) {
+    const trained = m.trainedOnDatasetSlugs.includes(datasetSlug)
+    const finetuned = m.finetunedOnDatasetSlugs.includes(datasetSlug)
+    if (!trained && !finetuned) continue
+    out.push({
+      modelSlug: m.slug,
+      modelName: m.name,
+      organization: m.organization,
+      relation: trained ? "trained-on" : "finetuned-on",
+      confidence: "high",
+      compositeScore: m.compositeScore,
+      accessType: m.accessType,
+    })
+  }
+  // Highest composite first — surfaces frontier models above mid-tier.
+  return out
+    .sort((a, b) => (b.compositeScore ?? 0) - (a.compositeScore ?? 0))
+    .slice(0, limit)
+}
+
+export async function getModelsTrainedOnDataset(
+  datasetSlug: string,
+  limit = 12
+): Promise<ModelTrainingLink[]> {
+  if (useMock) return scanModelsForDataset(datasetSlug, limit)
+  try {
+    const live = await api.getModelsTrainedOnDataset(datasetSlug, limit)
+    return live.length > 0 ? live : scanModelsForDataset(datasetSlug, limit)
+  } catch {
+    return scanModelsForDataset(datasetSlug, limit)
+  }
+}
+
+export async function searchCross(
+  q: string,
+  limit = 6
+): Promise<CrossSearchResult> {
+  if (q.length < 2) return { datasets: [], models: [] }
+  if (useMock) {
+    return {
+      datasets: await mock_searchDatasetsLite(q, limit),
+      models: scanModelsByQuery(q, limit),
+    }
+  }
+  try {
+    const live = await api.searchCross(q, limit)
+    if (live.datasets.length === 0 && live.models.length === 0) {
+      // Cross endpoint isn't shipped or returned empty — fall back to the
+      // per-entity helpers and merge.
+      return {
+        datasets: await suggestDatasets(q, limit),
+        models: scanModelsByQuery(q, limit),
+      }
+    }
+    return live
+  } catch {
+    return {
+      datasets: await suggestDatasets(q, limit),
+      models: scanModelsByQuery(q, limit),
+    }
+  }
+}
+
+function scanModelsByQuery(q: string, limit: number): Model[] {
+  const needle = q.trim().toLowerCase()
+  return mock.models
+    .filter((m) => {
+      const hay = `${m.name} ${m.organization ?? ""} ${m.shortDescription} ${m.tags.join(" ")}`.toLowerCase()
+      return hay.includes(needle)
+    })
+    .sort((a, b) => (b.compositeScore ?? 0) - (a.compositeScore ?? 0))
+    .slice(0, limit)
+}
+
+async function mock_searchDatasetsLite(
+  q: string,
+  limit: number
+): Promise<DatasetSuggestion[]> {
+  const needle = q.trim().toLowerCase()
+  return mock.datasets
+    .filter(
+      (d) =>
+        d.name.toLowerCase().includes(needle) ||
+        d.tags.some((t) => t.toLowerCase().includes(needle))
+    )
+    .slice(0, limit)
+    .map((d) => ({
+      slug: d.slug,
+      name: d.name,
+      modality: d.modality,
+      sourcePlatform: d.sources[0]?.provider ?? "other",
+      description: d.description,
+      popularityScore: d.popularity,
+    }))
 }

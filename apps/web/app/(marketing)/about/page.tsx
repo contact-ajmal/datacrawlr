@@ -220,6 +220,21 @@ function HowItWorks() {
           </li>
         ))}
       </ol>
+
+      {/* Model-dataset graph subsection */}
+      <div className="mt-12">
+        <h3 className="text-h4 font-semibold tracking-tight">
+          The model-dataset graph
+        </h3>
+        <Prose className="mt-3">
+          Datacrawlr&apos;s signature feature is the link between models
+          and datasets. When a model&apos;s card declares its training
+          data, we connect them. When you view a dataset, you see which
+          models were trained on it. When you view a model, you see what
+          it was trained on. This is the layer that makes Datacrawlr more
+          than a directory — it&apos;s an index of ML provenance.
+        </Prose>
+      </div>
     </section>
   )
 }

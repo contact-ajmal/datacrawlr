@@ -7,6 +7,7 @@ import { CitationsTab } from "@/components/dataset/CitationsTab"
 import { DatasetAISummary } from "@/components/dataset/DatasetAISummary"
 import { DatasetMetricsGrid } from "@/components/dataset/DatasetMetricsGrid"
 import { DatasetRail } from "@/components/dataset/DatasetRail"
+import { ModelsTrainedOnSection } from "@/components/dataset/ModelsTrainedOnSection"
 import {
   type DatasetTab,
   DatasetTabs,
@@ -88,6 +89,7 @@ function TabBody({
         <>
           <DatasetAISummary summary={summary} insights={insights} />
           <DatasetMetricsGrid dataset={dataset} />
+          <ModelsTrainedOnSection trainedBy={dataset.trainedBy ?? []} />
           <section className="mt-12">
             <MarkdownBlock content={dataset.longDescription} />
           </section>
