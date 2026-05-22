@@ -19,6 +19,8 @@ top of the Modality enum — see :data:`DOMAIN_MAP` below.
 
 from __future__ import annotations
 
+from typing import Any
+
 from fastapi import APIRouter, Depends
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -145,6 +147,111 @@ async def domain_stats(
         key,
         [row.model_dump(by_alias=True) for row in payload],
         ttl_seconds=_DOMAIN_TTL_SECONDS,
+    )
+    return payload
+
+
+# --------------------------------------------------------------------------
+# /stats/models
+# --------------------------------------------------------------------------
+
+
+@router.get(
+    "/stats/models",
+    response_model=None,
+    response_model_by_alias=True,
+)
+async def model_stats(
+    session: AsyncSession = Depends(get_session),
+) -> Any:
+    """Aggregate model-index counters for the homepage / overview tab.
+
+    Cached 60 s in Redis like the rest of /stats — counts move at
+    crawl cadence, the dashboard hits the endpoint frequently.
+    """
+    from datetime import datetime as _datetime
+    from typing import Any as _Any
+
+    from sqlalchemy import desc
+
+    from datacrawlr.api.schemas.model import (
+        ModelStatsResponse,
+        TopBenchmarkStat,
+    )
+    from datacrawlr.models.orm import BenchmarkScoreRow, ModelRow
+
+    key = cache_key("stats", "models")
+    cached = await cache_get_json(key)
+    if cached is not None:
+        return ModelStatsResponse.model_validate(cached)
+
+    total = (
+        await session.execute(select(func.count()).select_from(ModelRow))
+    ).scalar_one() or 0
+
+    by_access_rows = (
+        await session.execute(
+            select(ModelRow.model_access, func.count()).group_by(
+                ModelRow.model_access
+            )
+        )
+    ).all()
+    by_access = {
+        (m.value if hasattr(m, "value") else str(m)): int(c)
+        for m, c in by_access_rows
+        if m is not None
+    }
+
+    # Top organizations — keep cardinality bounded; the frontend
+    # renders a horizontal bar with a top-15 cap anyway.
+    org_rows = (
+        await session.execute(
+            select(ModelRow.organization, func.count())
+            .where(ModelRow.organization.is_not(None))
+            .group_by(ModelRow.organization)
+            .order_by(desc(func.count()))
+            .limit(20)
+        )
+    ).all()
+    by_org = {str(org): int(c) for org, c in org_rows}
+
+    # Per-benchmark median + top — one SELECT, aggregations done
+    # database-side so we don't pull every row into Python.
+    bench_rows = (
+        await session.execute(
+            select(
+                BenchmarkScoreRow.benchmark,
+                func.max(BenchmarkScoreRow.score),
+                func.percentile_cont(0.5).within_group(
+                    BenchmarkScoreRow.score
+                ),
+            ).group_by(BenchmarkScoreRow.benchmark)
+        )
+    ).all()
+    top_benchmarks = [
+        TopBenchmarkStat(
+            benchmark=(b.value if hasattr(b, "value") else str(b)),
+            median_score=float(median or 0.0),
+            top_score=float(top or 0.0),
+        )
+        for b, top, median in bench_rows
+    ]
+
+    last_updated: _datetime | None = (
+        await session.execute(select(func.max(ModelRow.indexed_at)))
+    ).scalar_one()
+
+    payload: _Any = ModelStatsResponse(
+        total_models=int(total),
+        by_access_type=by_access,
+        by_organization=by_org,
+        top_benchmarks=top_benchmarks,
+        last_updated_at=last_updated,
+    )
+    await cache_set_json(
+        key,
+        payload.model_dump(by_alias=True),
+        ttl_seconds=_STATS_TTL_SECONDS,
     )
     return payload
 

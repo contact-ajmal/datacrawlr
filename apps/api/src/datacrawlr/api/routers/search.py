@@ -16,7 +16,7 @@ from __future__ import annotations
 from typing import Any
 
 from fastapi import APIRouter, Depends, Query
-from sqlalchemy import select
+from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from datacrawlr.api.deps.cache import (
@@ -393,6 +393,89 @@ async def _hydrate_rows(
     stmt = select(DatasetRow).where(DatasetRow.slug.in_(slugs))
     rows = list((await session.execute(stmt)).scalars().all())
     return {row.slug: row for row in rows}
+
+
+# --------------------------------------------------------------------------
+# /search/cross — combined dataset + model suggestions
+# --------------------------------------------------------------------------
+
+
+@router.get("/cross", response_model=None)
+async def search_cross(
+    q: str = Query(..., min_length=2, max_length=120),
+    limit: int = Query(6, ge=1, le=20),
+    client: Any = Depends(get_search_client),
+    session: AsyncSession = Depends(get_session),
+):
+    """Single round-trip suggestion lookup across both indexes.
+
+    Datasets resolve through the existing OpenSearch suggester (same
+    code path as ``/v1/search/suggest``); models go through a
+    name/tag ILIKE on the ``models`` table because we don't index
+    models in OpenSearch yet. Wire shape matches
+    ``apps/web/lib/api-client.ts::CrossSearchResult`` —
+    ``{datasets: DatasetSuggestion[], models: Model[]}``.
+    """
+    from datacrawlr.api.schemas.model import ModelResponse
+    from datacrawlr.models.orm import ModelRow
+
+    # 1) Datasets — call the suggest endpoint's helper inline so the
+    #    Redis cache + OpenSearch query stay one-shot.
+    cache_q = q.strip().lower()
+    cache_id = cache_key("cross", cache_q, limit)
+    cached = await cache_get_json(cache_id)
+    if cached is not None:
+        return cached
+
+    dataset_body = _suggest_query(q, limit=limit)
+    try:
+        dataset_resp = await client.search(index=INDEX_NAME, body=dataset_body)
+    except Exception as exc:
+        log.warning("search_cross_dataset_failed", error=str(exc))
+        dataset_resp = {"hits": {"hits": []}}
+
+    seen_slugs: set[str] = set()
+    dataset_items: list[dict[str, Any]] = []
+    for hit in dataset_resp.get("hits", {}).get("hits", []):
+        src = hit.get("_source") or {}
+        slug = src.get("slug") or hit.get("_id")
+        if not slug or slug in seen_slugs:
+            continue
+        seen_slugs.add(slug)
+        dataset_items.append(
+            _hit_to_suggestion(src, slug=slug).model_dump(
+                mode="json", by_alias=True
+            )
+        )
+
+    # 2) Models — ILIKE on name / organization / tag. We deliberately
+    #    don't fuzz here; the frontend's command palette layer can
+    #    relevance-rank further on top.
+    pattern = f"%{q.strip()}%"
+    model_stmt = (
+        select(ModelRow)
+        .where(
+            or_(
+                ModelRow.name.ilike(pattern),
+                ModelRow.organization.ilike(pattern),
+                ModelRow.slug.ilike(pattern),
+            )
+        )
+        .order_by(
+            ModelRow.popularity_score.desc(),
+            ModelRow.downloads_count.desc().nulls_last(),
+        )
+        .limit(limit)
+    )
+    model_rows = list((await session.execute(model_stmt)).scalars().all())
+    model_items = [
+        ModelResponse.from_row(r).model_dump(mode="json", by_alias=True)
+        for r in model_rows
+    ]
+
+    payload = {"datasets": dataset_items, "models": model_items}
+    await cache_set_json(cache_id, payload, ttl_seconds=_SUGGEST_CACHE_TTL)
+    return payload
 
 
 __all__ = ["get_search_client", "router"]

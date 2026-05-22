@@ -24,6 +24,7 @@ from datacrawlr.api.routers import (
     datasets,
     graph,
     health,
+    models,
     search,
     sources,
     stats,
@@ -164,6 +165,7 @@ def create_app() -> FastAPI:
     v1.include_router(graph.router)
     v1.include_router(sources.router)
     v1.include_router(stats.router)
+    v1.include_router(models.router)
     v1.include_router(collections.router)
     v1.include_router(collections.curators_router)
     v1.include_router(takedowns.takedowns_router)
