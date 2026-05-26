@@ -20,7 +20,10 @@ interface BrowserFrameProps {
   height?: number
   className?: string
   /** When `false`, render the dashed placeholder even if `src` is set —
-   *  handy for storybook-style previews while iterating on layouts. */
+   *  handy for storybook-style previews while iterating on layouts, or
+   *  for any new screenshot the capture script hasn't produced yet.
+   *  Defaults to `true` because the canonical set ships in
+   *  `public/screenshots/` after `pnpm capture:screenshots`. */
   available?: boolean
 }
 
@@ -48,7 +51,7 @@ export function BrowserFrame({
   width = 1440,
   height = 900,
   className,
-  available = false,
+  available = true,
 }: BrowserFrameProps) {
   return (
     <div

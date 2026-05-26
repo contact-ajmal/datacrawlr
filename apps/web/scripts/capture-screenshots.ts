@@ -48,7 +48,7 @@ interface CaptureEntry {
   /** CSS selector that has to render before the screenshot fires. */
   waitFor: string
   /** Optional small interaction (e.g. typing in the hero search). */
-  interact?: "open-livesearch"
+  interact?: "open-livesearch" | "click-benchmarks-tab"
   /** Capture the full scrollable page instead of just the viewport. */
   fullPage?: boolean
 }
@@ -67,8 +67,11 @@ const MANIFEST: CaptureEntry[] = [
     waitFor: "main",
   },
   {
+    // The marketing home no longer carries a primary search input — the
+    // type-ahead lives in the product TopBar. Capture from /explore so the
+    // dropdown widget is visible against a real surface.
     filename: "live-search.png",
-    route: "/",
+    route: "/explore",
     viewport: { width: 1440, height: 900 },
     waitFor: "[data-primary-search]",
     interact: "open-livesearch",
@@ -87,9 +90,10 @@ const MANIFEST: CaptureEntry[] = [
   },
   {
     filename: "model-benchmarks.png",
-    route: `/models/${encodeURIComponent(MODEL_SLUG)}?tab=benchmarks`,
+    route: `/models/${encodeURIComponent(MODEL_SLUG)}`,
     viewport: { width: 1440, height: 900 },
     waitFor: "h1",
+    interact: "click-benchmarks-tab",
   },
   {
     filename: "model-leaderboard.png",
@@ -143,6 +147,13 @@ async function capture() {
           // Focus the typeahead and seed a query so the dropdown opens.
           await page.fill("[data-primary-search]", "imagenet")
           // Wait for the debounce + fetch to settle.
+          await page.waitForTimeout(500)
+        } else if (entry.interact === "click-benchmarks-tab") {
+          // ModelDetailClient renders tabs client-side via useState; the
+          // URL doesn't drive them, so click the tab button to switch.
+          await page.getByRole("tab", { name: /benchmarks/i }).click()
+          // Tab swap is AnimatePresence-driven — wait for the new body to
+          // mount before screenshotting.
           await page.waitForTimeout(500)
         }
         // Small settle for animations + lazy chunks.
