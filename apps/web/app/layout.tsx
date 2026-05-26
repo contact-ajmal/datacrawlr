@@ -5,7 +5,7 @@ import { Toaster } from "sonner"
 
 import { ComparisonTray } from "@/components/dataset/ComparisonTray"
 import { GlobalShortcuts } from "@/components/layout/GlobalShortcuts"
-import { TopBar } from "@/components/layout/TopBar"
+import { SiteNav } from "@/components/layout/SiteNav"
 import { ModelComparisonTray } from "@/components/models/ModelComparisonTray"
 import { ThemeProvider } from "@/components/theme-provider"
 import { TooltipProvider } from "@/components/ui/tooltip"
@@ -63,7 +63,7 @@ export default function RootLayout({
         <ThemeProvider attribute="class" defaultTheme="dark" enableSystem={false}>
           <MotionConfig reducedMotion="user">
             <TooltipProvider delayDuration={200}>
-              <TopBar />
+              <SiteNav />
               {children}
               <ComparisonTray />
               <ModelComparisonTray />
